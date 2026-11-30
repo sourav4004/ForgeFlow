@@ -50,3 +50,5 @@ ehthumbs.db
 [Dd]esktop.ini
 $RECYCLE.BIN/
 
+# Prisma generated client
+packages/database/src/generated/

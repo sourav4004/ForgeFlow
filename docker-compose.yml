@@ -1,0 +1,27 @@
+name: flowforge-ai
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: flowforge-postgres
+    restart: unless-stopped
+    ports:
+      # Bound strictly to localhost loopback (127.0.0.1) for isolation
+      - '127.0.0.1:5432:5432'
+    environment:
+      POSTGRES_USER: postgres
+      # Disposable development credential - NOT suitable for production
+      POSTGRES_PASSWORD: flowforge_disposable_local_dev_only
+      POSTGRES_DB: flowforge
+    volumes:
+      - flowforge_postgres_data:/var/lib/postgresql/data
+      - ./infra/docker/init-databases.sh:/docker-entrypoint-initdb.d/init-databases.sh:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d flowforge']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  flowforge_postgres_data:
+    name: flowforge_postgres_data

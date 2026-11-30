@@ -16,6 +16,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: flowforge_dev_secret
+          POSTGRES_DB: flowforge_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -43,6 +58,9 @@ jobs:
       - name: Run workspace linter
         run: pnpm run lint
 
+      - name: Validate database schema
+        run: pnpm --filter @flowforge/database db:validate
+
       - name: Build workspace packages
         run: pnpm run build
 
@@ -61,5 +79,18 @@ jobs:
       - name: Typecheck workflow-core tests
         run: pnpm --filter @flowforge/workflow-core typecheck:test
 
+      - name: Typecheck database tests
+        run: pnpm --filter @flowforge/database typecheck:test
+
       - name: Run automated test suite
         run: pnpm run test
+
+      - name: Deploy database migrations to CI test database
+        run: pnpm --filter @flowforge/database db:migrate:deploy
+        env:
+          DATABASE_URL: postgresql://postgres:flowforge_dev_secret@localhost:5432/flowforge_test?schema=public
+
+      - name: Run live database integration tests
+        run: pnpm --filter @flowforge/database test:integration
+        env:
+          FLOWFORGE_TEST_DATABASE_URL: postgresql://postgres:flowforge_dev_secret@localhost:5432/flowforge_test?schema=public

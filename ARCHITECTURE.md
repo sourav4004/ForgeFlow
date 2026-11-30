@@ -23,9 +23,9 @@ The FlowForge AI architecture adheres to nine foundational engineering principle
 
 ---
 
-## 2. Current Implemented Architecture (Phase 2B Baseline)
+## 2. Current Implemented Architecture (Phase 2C-A Baseline)
 
-The repository provides the verified Phase 1 Engineering Foundation, Phase 2A Shared Contracts & Node Configurations, and Phase 2B Workflow Graph Core & DAG Analysis. No business features, database connections, message queues, publishing endpoints, or execution engines have been connected yet.
+The repository provides the verified Phase 1 Engineering Foundation, Phase 2A Shared Contracts & Node Configurations, Phase 2B Workflow Graph Core & DAG Analysis, and Phase 2C-A PostgreSQL Database Package Foundation & Prisma Domain Schema. No live database migrations, message queues, publishing endpoints, or execution engines have been connected yet.
 
 ```mermaid
 flowchart LR
@@ -40,6 +40,7 @@ flowchart LR
         subgraph Packages["Shared Packages (packages/)"]
             CONTRACTS["@flowforge/contracts<br/>Zod 4 Schemas & DTOs<br/>(WorkflowGraph, NodeConfigs)"]
             WORKFLOW_CORE["@flowforge/workflow-core<br/>Pure DAG Engine & Diagnostics<br/>(Publish-Readiness)"]
+            DATABASE["@flowforge/database<br/>Prisma 7 & PostgreSQL Domain Schema<br/>(createPrismaClient)"]
         end
     end
 
@@ -69,13 +70,21 @@ flowchart LR
   - Branch-conditioned node-output path coverage and advisory dominance analysis (`analyzeWorkflowNodeOutputPathCoverage`).
   - Unified static publish-readiness assessment orchestrating the 5-stage validation pipeline (`validateWorkflowPublishReadiness`).
   - Verified via 389 Vitest runtime unit and integration tests across 7 test files.
-- **Tooling & Orchestration**: pnpm 12.16.1 workspaces, Turborepo 2.11.10 task pipeline, TypeScript 6.0.3 strict base, ESLint 10.14.0 flat config, and Prettier 3.9.10.
+- **`packages/database`**: Standalone PostgreSQL database package and typed client foundation exporting:
+  - Provider-only datasource schema in `prisma/schema.prisma` (`datasource db { provider = "postgresql" }`).
+  - Offline-safe dynamic Prisma 7 configuration in `prisma.config.ts` via `import { defineConfig } from 'prisma/config'`.
+  - 10 domain models: `User`, `Workspace`, `WorkspaceMember`, `Workflow`, `WorkflowVersion`, `Execution`, `NodeExecution`, `ExecutionEvent`, `ApprovalRequest`, `OutboxEvent`.
+  - 5 database enums: `WorkspaceRole`, `ExecutionStatus`, `NodeExecutionStatus`, `ApprovalStatus`, `OutboxStatus`.
+  - Typed client factory (`createPrismaClient`) using `@prisma/adapter-pg` with zero-connection import safety and sanitized error handling.
+  - Verified via 13 Vitest unit tests in `packages/database/test/client.spec.ts`.
+- **Tooling & Orchestration**: pnpm 12.16.1 workspaces, Turborepo 2.11.10 task pipeline, TypeScript 6.0.3 strict base, ESLint 10.14.0 flat config, Prettier 3.9.10, and Prisma 7.9.1.
 
 ### 2.2 Current Limitations (What Is NOT Yet Implemented)
 
-- **Database**: No PostgreSQL connection, Prisma schema, or persistence layer exists (`packages/database` will be implemented in Phase 2C).
+- **Database Migrations & Live Connection**: While `@flowforge/database` schema and client factory are verified, live PostgreSQL migrations (`prisma migrate dev/deploy`) and containerized integration tests are deferred to Milestone 2C-B.
+- **Repositories & Authorization Scoping**: Domain repositories and workspace tenant boundary enforcement are deferred to Milestone 2C-C.
 - **Queue / Cache**: No Redis connection or BullMQ queue integration exists (deferred to Phase 3).
-- **Authentication & Workspace Scoping**: No user accounts, sessions, JWT verification, or workspace membership checks exist (Phase 2C).
+- **Authentication & Workspace Scoping**: No user accounts, sessions, JWT verification, or workspace membership checks exist in `apps/api` (Phase 2C).
 - **Workflow Publishing Endpoints & Version Persistence**: No HTTP endpoints for saving/publishing workflows (`POST /api/v1/workflows/:id/publish`), database transactions, or immutable version snapshotting exist. `validateWorkflowPublishReadiness` provides pure design-time static assessment only.
 - **Workflow Execution**: No DAG execution runtime, worker task dispatch, LLM provider calls, MCP connections, or state machine exists.
 - **Inter-service Communication**: `apps/web` does not yet call `apps/api`.

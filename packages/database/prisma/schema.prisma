@@ -1,0 +1,219 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/client"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum WorkspaceRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum ExecutionStatus {
+  PENDING
+  RUNNING
+  PAUSED
+  WAITING_FOR_APPROVAL
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum NodeExecutionStatus {
+  PENDING
+  RUNNING
+  WAITING_FOR_APPROVAL
+  COMPLETED
+  FAILED
+  SKIPPED
+  CANCELLED
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+  CANCELLED
+}
+
+enum OutboxStatus {
+  PENDING
+  PROCESSING
+  PROCESSED
+  FAILED
+}
+
+model User {
+  id                String            @id @default(uuid())
+  email             String            @unique
+  name              String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  memberships       WorkspaceMember[]
+  workflows         Workflow[]
+  assignedApprovals ApprovalRequest[] @relation("AssignedApprovals")
+  actionedApprovals ApprovalRequest[] @relation("ActionedApprovals")
+}
+
+model Workspace {
+  id         String            @id @default(uuid())
+  name       String
+  slug       String            @unique
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+  members    WorkspaceMember[]
+  workflows  Workflow[]
+  executions Execution[]
+}
+
+model WorkspaceMember {
+  id          String        @id @default(uuid())
+  workspaceId String
+  userId      String
+  role        WorkspaceRole @default(MEMBER)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+  @@index([userId])
+}
+
+model Workflow {
+  id          String            @id @default(uuid())
+  workspaceId String
+  name        String
+  description String?
+  draftGraph  Json?
+  createdById String
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  workspace   Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  createdBy   User              @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  versions    WorkflowVersion[]
+  executions  Execution[]
+
+  @@index([workspaceId])
+  @@index([createdById])
+}
+
+model WorkflowVersion {
+  id            String      @id @default(uuid())
+  workflowId    String
+  versionNumber Int
+  definition    Json
+  createdAt     DateTime    @default(now())
+  workflow      Workflow    @relation(fields: [workflowId], references: [id], onDelete: Restrict)
+  executions    Execution[]
+
+  @@unique([workflowId, versionNumber])
+  @@index([workflowId])
+}
+
+model Execution {
+  id                String            @id @default(uuid())
+  workspaceId       String
+  workflowId        String
+  workflowVersionId String
+  status            ExecutionStatus   @default(PENDING)
+  triggerType       String
+  input             Json?
+  output            Json?
+  error             Json?
+  startedAt         DateTime?
+  completedAt       DateTime?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  workspace         Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  workflow          Workflow          @relation(fields: [workflowId], references: [id], onDelete: Restrict)
+  workflowVersion   WorkflowVersion   @relation(fields: [workflowVersionId], references: [id], onDelete: Restrict)
+  nodeExecutions    NodeExecution[]
+  events            ExecutionEvent[]
+  approvalRequests  ApprovalRequest[]
+
+  @@index([workspaceId, status])
+  @@index([workflowId])
+  @@index([workflowVersionId])
+}
+
+model NodeExecution {
+  id               String              @id @default(uuid())
+  executionId      String
+  nodeId           String
+  nodeType         String
+  status           NodeExecutionStatus @default(PENDING)
+  attempt          Int                 @default(1)
+  input            Json?
+  output           Json?
+  error            Json?
+  startedAt        DateTime?
+  completedAt      DateTime?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  execution        Execution           @relation(fields: [executionId], references: [id], onDelete: Cascade)
+  approvalRequests ApprovalRequest[]
+
+  @@unique([executionId, nodeId])
+  @@index([executionId, status])
+}
+
+model ExecutionEvent {
+  id          String    @id @default(uuid())
+  executionId String
+  type        String
+  payload     Json
+  sequence    Int
+  createdAt   DateTime  @default(now())
+  execution   Execution @relation(fields: [executionId], references: [id], onDelete: Cascade)
+
+  @@unique([executionId, sequence])
+}
+
+model ApprovalRequest {
+  id               String          @id @default(uuid())
+  executionId      String
+  nodeExecutionId  String
+  status           ApprovalStatus  @default(PENDING)
+  prompt           String
+  assignedToUserId String?
+  actionedByUserId String?
+  actionPayload    Json?
+  actionedAt       DateTime?
+  expiresAt        DateTime?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  execution        Execution       @relation(fields: [executionId], references: [id], onDelete: Cascade)
+  nodeExecution    NodeExecution   @relation(fields: [nodeExecutionId], references: [id], onDelete: Cascade)
+  assignedTo       User?           @relation("AssignedApprovals", fields: [assignedToUserId], references: [id], onDelete: SetNull)
+  actionedBy       User?           @relation("ActionedApprovals", fields: [actionedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([executionId])
+  @@index([nodeExecutionId])
+  @@index([status])
+  @@index([assignedToUserId])
+}
+
+model OutboxEvent {
+  id             String       @id @default(uuid())
+  aggregateType  String
+  aggregateId    String
+  eventType      String
+  payload        Json
+  status         OutboxStatus @default(PENDING)
+  retryCount     Int          @default(0)
+  lastError      String?
+  nextRetryAt    DateTime?
+  idempotencyKey String?      @unique
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([status, nextRetryAt])
+  @@index([aggregateType, aggregateId])
+}
+

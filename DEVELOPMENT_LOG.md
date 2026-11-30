@@ -1,9 +1,9 @@
 # FlowForge AI — Engineering Progress Log
 
-**Document Version**: 1.7.0\
-**Current Milestone**: Phase 2B Complete (Awaiting Git Checkpoint) / Phase 2C (Upcoming)\
+**Document Version**: 1.8.0\
+**Current Milestone**: Phase 2C-B Complete / Milestone 2C-C (Upcoming)\
 **Status**: ACTIVE LOG\
-**Last Updated**: 2026-11-09
+**Last Updated**: 2026-11-10
 
 ---
 
@@ -872,12 +872,142 @@ To maintain technical integrity and prevent false assumptions, verification evid
 
 ---
 
+### Milestone 2C-A — PostgreSQL Database Package Foundation and Prisma Domain Schema
+
+- **Status**: `COMPLETED`
+- **Scope**: Establish standalone `@flowforge/database` workspace package, configure Prisma 7 toolchain with provider-only datasource and dynamic `prisma.config.ts`, generate NodeNext ESM client, implement 10 domain models with strict referential constraints and search indexes, implement 5 enums, implement client factory `createPrismaClient(options)` with zero-connection import safety and sanitized error handling, export domain types and client, and provide comprehensive unit tests with zero-connection safety and offline operation when `DATABASE_URL` is unset.
+- **Files Created**:
+  - `packages/database/package.json`
+  - `packages/database/tsconfig.json`
+  - `packages/database/tsconfig.build.json`
+  - `packages/database/tsconfig.test.json`
+  - `packages/database/prisma.config.ts`
+  - `packages/database/.env.example`
+  - `packages/database/prisma/schema.prisma`
+  - `packages/database/src/client.ts`
+  - `packages/database/src/index.ts`
+  - `packages/database/test/client.spec.ts`
+- **Files Modified**:
+  - `pnpm-workspace.yaml` (added `@prisma/engines` and `prisma` to `allowBuilds`)
+  - `eslint.config.mjs` (added `**/src/generated/**` to ESLint ignores)
+  - `.prettierignore` (added `packages/database/src/generated`)
+  - `.github/workflows/ci.yml` (added `db:validate` and `typecheck:test` for database)
+  - `README.md`
+  - `DEVELOPMENT_PLAN.md`
+  - `DEVELOPMENT_LOG.md`
+  - `CHANGELOG.md`
+  - `ARCHITECTURE.md`
+- **Deliverables**:
+  - Standalone Package Architecture: `@flowforge/database` using NodeNext ESM module resolution with `"rewriteRelativeImportExtensions": true`.
+  - Prisma 7 Offline Configuration: Provider-only datasource in `schema.prisma` (`datasource db { provider = "postgresql" }`) paired with dynamic config loading in `prisma.config.ts` via `import { defineConfig } from 'prisma/config'`. Uses `process.env.DATABASE_URL` instead of `env("DATABASE_URL")` so `prisma validate`, `prisma generate`, compilation, and unit tests succeed completely offline when `DATABASE_URL` is unset.
+  - Client Generator: `provider = "prisma-client"` with explicit output directory `./src/generated/client`, generating NodeNext ESM imports with `.ts` relative extensions rewritten to `.js` upon `tsc` compilation.
+  - Domain Models (10):
+    - `User`: Primary identifier (`uuid`), unique `email`, optional `name`, timestamps, with relations to memberships, authored workflows, and assigned/actioned approvals.
+    - `Workspace`: Multi-tenant root with unique `slug`, timestamps, and cascading relations to members, workflows, and executions.
+    - `WorkspaceMember`: Multi-tenancy membership join model with `[workspaceId, userId]` unique constraint, `WorkspaceRole` enum (`OWNER`, `ADMIN`, `MEMBER`), and index on `userId`.
+    - `Workflow`: Workflow definition metadata scoped to `workspaceId` with mutable `draftGraph Json?`, foreign keys to workspace (`onDelete: Restrict`) and creator user (`onDelete: Restrict`), versions relation, and executions relation.
+    - `WorkflowVersion`: Immutable published workflow snapshot with `[workflowId, versionNumber]` unique constraint, `definition Json` snapshot, foreign key to workflow (`onDelete: Restrict`), and executions relation. Draft ambiguity eliminated: all rows represent published immutable versions.
+    - `Execution`: Workflow execution instance tracking `ExecutionStatus` (`PENDING`, `RUNNING`, `PAUSED`, `WAITING_FOR_APPROVAL`, `COMPLETED`, `FAILED`, `CANCELLED`), trigger type, JSON input/output/error payloads, execution timestamps, and strict referential constraints `onDelete: Restrict` on `Workspace`, `Workflow`, and `WorkflowVersion` to prevent deletion of parent entities while executions exist.
+    - `NodeExecution`: Granular node-level execution tracking with `NodeExecutionStatus` (`PENDING`, `RUNNING`, `WAITING_FOR_APPROVAL`, `COMPLETED`, `FAILED`, `SKIPPED`, `CANCELLED`), `attempt Int @default(1)` tracking current attempt count, `[executionId, nodeId]` unique constraint, JSON payloads, and timestamps.
+    - `ExecutionEvent`: Append-only execution audit log with sequential ordering unique constraint `@@unique([executionId, sequence])`, event type string, and JSON payload.
+    - `ApprovalRequest`: Human approval gate record tracking `ApprovalStatus` (`PENDING`, `APPROVED`, `REJECTED`, `EXPIRED`, `CANCELLED`), prompt string, assigned/actioned user references (`onDelete: SetNull`), action payload JSON, expiration timestamps, and search indexes.
+    - `OutboxEvent`: Transactional outbox event store for reliable at-least-once asynchronous event publishing with `OutboxStatus` (`PENDING`, `PROCESSING`, `PROCESSED`, `FAILED`), retry count, error tracking, unique `idempotencyKey String? @unique`, and index on `[status, nextRetryAt]`.
+  - Database Enums (5): `WorkspaceRole`, `ExecutionStatus`, `NodeExecutionStatus`, `ApprovalStatus`, `OutboxStatus`.
+  - Client Factory: `createPrismaClient(options)` using `@prisma/adapter-pg`. Importing the package or factory does not establish an eager network connection. Throws descriptive error without credential leakage if connection string is missing.
+  - Public Module Exports: Re-exports `PrismaClient`, `Prisma` namespace, 5 enums, 10 model types, and `createPrismaClient` directly from generated client ESM output.
+- **Verification**: `[AGENT-LOCAL]`
+  - 19 Vitest unit tests in `packages/database/test/client.spec.ts` passing (testing exports, enums, factory options, environment variable fallback, missing connection string error, sanitized error messages without credential leakage, model delegates, typed domain shapes, and schema invariants/referential retention).
+  - Node ESM runtime smoke test: `node --input-type=module -e "import('./packages/database/dist/index.js')"` verified clean ESM import without warnings.
+  - Turborepo workspace test pipeline (`pnpm exec turbo run test --force`) passing:
+    - `@flowforge/contracts`: 440 tests passing (12 files)
+    - `@flowforge/workflow-core`: 389 tests passing (7 files)
+    - `@flowforge/database`: 19 tests passing (1 file)
+    - `@flowforge/api`: 4 tests passing (2 files)
+    - `@flowforge/worker`: 1 test passing (1 file)
+    - Monorepo total: 853 tests passing across 23 test files.
+  - Full quality gate: `pnpm run format:check`, `pnpm run lint:root`, `pnpm run lint`, `pnpm run typecheck`, and all `typecheck:test` suites passing with exit code 0.
+- **Commit Status**: Preserved in working tree (developer-controlled commits).
+
+---
+
+### Milestone 2C-B — Initial PostgreSQL Migration, Disposable Database Harness, and Live Integration Tests
+
+- **Status**: `COMPLETED`
+- **Scope**: Generate, review, and apply the initial Prisma migration (`20261110151711_init`) to a disposable PostgreSQL database; provide a root Docker Compose environment; implement a live integration test suite validating PostgreSQL-enforced constraints, unique indexes, referential retention rules, JSONB round-tripping, and outbox polling; implement strict safety guard preventing test execution against non-disposable databases; keep offline unit tests 100% database-independent; integrate migration deployment and live integration tests into CI.
+- **Files Created**:
+  - `docker-compose.yml` (Docker Compose configuration with `postgres:17-alpine`, strictly bound to loopback `127.0.0.1:5432:5432`, healthcheck `pg_isready`, and persistent volume `flowforge_postgres_data`)
+  - `infra/docker/init-databases.sh` (POSIX initialization script provisioning isolated `flowforge_dev` and `flowforge_test` databases)
+  - `packages/database/prisma/migrations/20261110151711_init/migration.sql` (Initial migration SQL: 10 tables, 5 enums, composite unique constraints, indexes, foreign keys)
+  - `packages/database/src/safety.ts` (Strict test database safety guard: `assertTestDatabaseUrl`, `getTestDatabaseUrl`, `verifyLiveTestDatabaseIdentity`)
+  - `packages/database/vitest.config.ts` (Offline unit test config explicitly excluding `test/integration/**`)
+  - `packages/database/vitest.integration.config.ts` (Live integration test config targeting `test/integration/**/*.spec.ts` with 30s timeouts)
+  - `packages/database/test/safety-guard.spec.ts` (Comprehensive 22-test offline unit test suite for safety guard rejection and acceptance rules)
+  - `packages/database/test/integration/live-schema.spec.ts` (Comprehensive 12-test live integration test suite against disposable PostgreSQL)
+- **Files Modified**:
+  - `packages/database/package.json` (added `db:migrate:dev`, `db:migrate:deploy`, `db:migrate:status`, and `test:integration` scripts)
+  - `packages/database/src/index.ts` (re-exported safety guard utilities)
+  - `packages/database/.env.example` (documented `DATABASE_URL` and `FLOWFORGE_TEST_DATABASE_URL` on port 5432)
+  - `.github/workflows/ci.yml` (added `services.postgres` container, automated `db:migrate:deploy` and `test:integration` steps)
+  - `README.md` (documented Docker Compose setup, migration commands, live testing, referential retention invariants, safety guards, and ORM service boundaries)
+  - `DEVELOPMENT_PLAN.md` (updated Milestone 2C-B status and deliverables)
+  - `DEVELOPMENT_LOG.md` (recorded Milestone 2C-B completion and verification evidence)
+  - `CHANGELOG.md` (logged initial migration, Docker harness, safety guard, and integration test suite)
+- **Deliverables**:
+  - Root Docker Compose Harness (`docker-compose.yml`): Service `postgres` using `postgres:17-alpine`, bound strictly to loopback `127.0.0.1:5432:5432` to avoid external interface exposure, with healthcheck `pg_isready -U postgres -d flowforge`, persistent volume `flowforge_postgres_data`, and initialization scripts mounted from `./infra/docker`.
+  - Database Provisioning (`infra/docker/init-databases.sh`): Script automatically creating separate, isolated databases `flowforge_dev` and `flowforge_test` with `GRANT ALL PRIVILEGES` to user `postgres`.
+  - Initial Prisma Migration (`prisma/migrations/20261110151711_init/migration.sql`):
+    - 5 Native PostgreSQL Enums: `WorkspaceRole` ('OWNER', 'ADMIN', 'MEMBER'), `ExecutionStatus` ('PENDING', 'RUNNING', 'PAUSED', 'WAITING_FOR_APPROVAL', 'COMPLETED', 'FAILED', 'CANCELLED'), `NodeExecutionStatus` ('PENDING', 'RUNNING', 'WAITING_FOR_APPROVAL', 'COMPLETED', 'FAILED', 'SKIPPED', 'CANCELLED'), `ApprovalStatus` ('PENDING', 'APPROVED', 'REJECTED', 'EXPIRED', 'CANCELLED'), `OutboxStatus` ('PENDING', 'PROCESSING', 'PROCESSED', 'FAILED').
+    - 10 Domain Tables: `User`, `Workspace`, `WorkspaceMember`, `Workflow`, `WorkflowVersion`, `Execution`, `NodeExecution`, `ExecutionEvent`, `ApprovalRequest`, `OutboxEvent`.
+    - Strict Referential Actions:
+      - `ON DELETE RESTRICT`: Protects `Workflow` from workspace deletion, `WorkflowVersion` from workflow deletion, `Execution` from workspace/workflow/workflowVersion deletion, and author `User` from deletion while owning workflows.
+      - `ON DELETE CASCADE`: Cleans up execution children (`NodeExecution`, `ExecutionEvent`, `ApprovalRequest`) upon execution deletion, and workspace memberships upon workspace/user deletion.
+      - `ON DELETE SET NULL`: Preserves `ApprovalRequest` audit records when assigned or actioning users are deleted, setting `assignedToUserId` or `actionedByUserId` to NULL.
+    - Unique Composite Indexes: `WorkspaceMember(workspaceId, userId)`, `WorkflowVersion(workflowId, versionNumber)`, `NodeExecution(executionId, nodeId)`, `ExecutionEvent(executionId, sequence)`, `OutboxEvent(idempotencyKey)`.
+    - Polling and Query Indexes: `OutboxEvent(status, nextRetryAt)`, `OutboxEvent(aggregateType, aggregateId)`, `Execution(workspaceId, status)`, `Execution(workflowId)`, `Execution(workflowVersionId)`, `NodeExecution(executionId, status)`, `ApprovalRequest(executionId)`, `ApprovalRequest(nodeExecutionId)`, `ApprovalRequest(status)`, `ApprovalRequest(assignedToUserId)`.
+  - Verified Migration Deployment:
+    - `prisma migrate dev` applied migration to `flowforge_dev`. `prisma migrate status` reported database schema up to date.
+    - `prisma migrate deploy` deployed migration to clean `flowforge_test`. Re-running `migrate deploy` confirmed idempotency ("No pending migrations to apply").
+  - Test Database Safety Guard (`packages/database/src/safety.ts`):
+    - Strict Variable Policy: Strictly requires `FLOWFORGE_TEST_DATABASE_URL` for live integration testing; never silently falls back to `DATABASE_URL`.
+    - Target URL Validation (`assertTestDatabaseUrl`): Enforces exact database name `flowforge_test` (substring matching rejected), approved local/CI hosts (`localhost`, `127.0.0.1`, `postgres`), explicit port (5432), and rejects malformed URLs, unknown hosts, unexpected database names, and illegal characters.
+    - Server Identity Verification (`verifyLiveTestDatabaseIdentity`): Queries `SELECT current_database(), current_user, version(), inet_server_port();` asserting `current_database === 'flowforge_test'` before any write occurs.
+    - 22 dedicated offline unit tests (`packages/database/test/safety-guard.spec.ts`) validating all rejection and acceptance cases.
+  - Live Schema Integration Test Suite (`packages/database/test/integration/live-schema.spec.ts`):
+    - 12 comprehensive live integration tests passing:
+      1. Active PostgreSQL raw connection and safety guard verification.
+      2. Non-test and non-local URL rejection by safety guard.
+      3. User and Workspace unique constraints (`P2002` on duplicate email/slug).
+      4. Compound `WorkspaceMember(workspaceId, userId)` uniqueness (`P2002`) and foreign key validation (`P2003`).
+      5. Workflow mutable `draftGraph` JSONB update and `WorkflowVersion` immutable snapshot creation with sequential `versionNumber`s.
+      6. Duplicate `([workflowId, versionNumber])` rejection (`P2002`).
+      7. Restrictive deletion of `Workflow` with versions (`P2003`/`P2039`), `Workspace` with workflows (`P2003`/`P2039`), and author `User` (`P2003`/`P2039`).
+      8. Execution creation, complex JSONB round-tripping (`input`, `output`, `error`), invalid foreign key rejection (`P2003`), and `Restrict` foreign key enforcement preventing parent deletion (`P2003`/`P2039`).
+      9. NodeExecution default attempt to 1, unique `([executionId, nodeId])` enforcement (`P2002`), attempt incrementation (1 -> 2), and status transitions.
+      10. ExecutionEvent sequence uniqueness (`P2002`), cross-execution sequence independence, and deterministic append order preservation (`orderBy: { sequence: 'asc' }`).
+      11. ApprovalRequest `onDelete: SetNull` preserving approval records when reviewer and approver users are deleted.
+      12. OutboxEvent unique non-null `idempotencyKey` (`P2002`), multiple null `idempotencyKey` records allowed, and status + `nextRetryAt` polling index query.
+      13. Cascading deletion of `NodeExecution`, `ExecutionEvent`, and `ApprovalRequest` when parent `Execution` is deleted.
+  - Decoupled Test Architecture:
+    - Offline unit tests (`pnpm test` / `pnpm run test`) remain 100% database-independent (875 tests passing offline across 24 test files).
+    - Live integration tests (`pnpm --filter @flowforge/database test:integration`) execute exclusively via explicit config against the disposable test database.
+  - Continuous Integration:
+    - Added `services.postgres` container (`postgres:17-alpine`) to `.github/workflows/ci.yml`.
+    - Added migration deployment (`pnpm --filter @flowforge/database db:migrate:deploy`) and live integration tests (`pnpm --filter @flowforge/database test:integration`) against CI container using `FLOWFORGE_TEST_DATABASE_URL`.
+- **Verification**: `[AGENT-LOCAL]`
+  - 22 safety guard offline unit tests passing: `pnpm --filter @flowforge/database test`.
+  - 19 database client offline unit tests passing: `pnpm --filter @flowforge/database test`.
+  - 41 total offline tests in `@flowforge/database` passing.
+  - Monorepo offline test baseline passing: 875 tests across 24 test files (`pnpm exec turbo run test --force`).
+  - Full static checks passing: format (`pnpm run format:check`), root lint (`pnpm run lint:root`), workspace lint (`pnpm run lint`), workspace build (`pnpm run build`), workspace typecheck (`pnpm run typecheck`), and package test typechecks (`typecheck:test`).
+- **Commit Status**: Preserved in working tree (developer-controlled commits).
+
+---
+
 ## 4. Upcoming Work
 
 ### Phase 2C — Database & Persistence (`packages/database`)
 
-- **Status**: `NOT STARTED`
-- **Scope**: Configure PostgreSQL connection and initialize Prisma ORM in a dedicated `@flowforge/database` workspace package. Implement domain models (`User`, `Workspace`, `WorkspaceMember`, `Workflow`, `WorkflowVersion`, `Execution`, `NodeExecution`, `ExecutionEvent`, `ApprovalRequest`, `OutboxEvent`), reproducible Prisma migrations, seed scripts, and typed repository clients.
+- **Milestone 2C-C**: Workspace Authorization, Domain Repositories and Tenant-Boundary Invariants.
 
 ---
 

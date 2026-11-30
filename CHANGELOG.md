@@ -178,6 +178,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added structured diagnostic and result types (`NodeOutputPathCoverageFindingCode`, `NodeOutputPathCoverageFinding`, `WorkflowNodeOutputPathCoverageSuccessResult`, `WorkflowNodeOutputPathCoverageIntegrityFailureResult`, `WorkflowNodeOutputPathCoverageSemanticFailureResult`, `WorkflowNodeOutputPathCoverageEntryExitFailureResult`, `WorkflowNodeOutputPathCoverageConfigurationFailureResult`, `WorkflowNodeOutputPathCoverageReferencesFailureResult`, `WorkflowNodeOutputPathCoverageResult`) with discriminated union stage narrowing.
   - Added comprehensive Vitest test suite (`packages/workflow-core/test/node-output-path-coverage.spec.ts` with 60 tests) validating dominating linear pipelines, shared branch producers, branch-confined references, multiple inputs/outputs, conditional merges, optional side paths, distinct producers, occurrence preservation, prerequisite failures, determinism, frozen immutability, and TypeScript type discrimination.
 
+- **Unified Static Workflow Publish-Readiness Assessment (`packages/workflow-core`)**:
+  - Implemented `validateWorkflowPublishReadiness(input: unknown): WorkflowPublishReadinessResult` providing a unified 5-stage publish-readiness assessment pipeline for static workflow definitions.
+  - Stage 1 validates structural schema conformity on untrusted inputs via `WorkflowGraphSchema.safeParse(input)`.
+  - Stage 2 reuses `validateWorkflowEntryExitTopology(graph)` enforcing graph integrity, branch semantics, static reachability, and entry/terminal boundary topology.
+  - Stage 3 reuses `validateWorkflowNodeConfigs(graph)` ensuring all 7 node variants meet typed configuration contracts.
+  - Stage 4 independently assesses static reference integrity (`validateWorkflowNodeOutputReferences` and `validateWorkflowInputReferences`) without early termination.
+  - Stage 5 evaluates branch path coverage via `analyzeWorkflowNodeOutputPathCoverage`, emitting structured control-flow advisories without blocking publication.
+  - Added structured result types (`WorkflowPublishReadinessResult`, `WorkflowPublishReadinessStatus`, `WorkflowPublishReadinessBlockingIssue`, `WorkflowPublishReadinessAdvisory`) with discriminated union narrowing.
+  - Added comprehensive Vitest test suite (`packages/workflow-core/test/publish-readiness.spec.ts` with 67 tests).
+- **PostgreSQL Database Package Foundation and Domain Schema (`packages/database`)**:
+  - Established `@flowforge/database` standalone workspace package with NodeNext ESM configuration, `"rewriteRelativeImportExtensions": true`, and Turborepo integration.
+  - Configured Prisma 7 toolchain (`prisma@7.9.1`, `@prisma/client@7.9.1`, `@prisma/adapter-pg@7.9.1`, `pg@8.16.3`, `@types/pg@8.16.0`) with provider-only datasource in `prisma/schema.prisma` (`datasource db { provider = "postgresql" }`).
+  - Implemented dynamic database configuration in `prisma.config.ts` via `import { defineConfig } from 'prisma/config'`, enabling offline schema validation (`prisma validate`) and client generation (`prisma generate`) without requiring `DATABASE_URL`.
+  - Defined 10 reviewed domain models: `User`, `Workspace`, `WorkspaceMember`, `Workflow`, `WorkflowVersion`, `Execution`, `NodeExecution`, `ExecutionEvent`, `ApprovalRequest`, `OutboxEvent`.
+  - Defined 5 database enums: `WorkspaceRole`, `ExecutionStatus`, `NodeExecutionStatus`, `ApprovalStatus`, `OutboxStatus`.
+  - Established referential constraints: UUID primary keys, cascading workspace deletions, immutable published version protection (`onDelete: Restrict` on `Execution -> WorkflowVersion`), unique constraints (`[workspaceId, userId]`, `[workflowId, versionNumber]`, `[executionId, nodeId]`, `[aggregateType, aggregateId]`), and search indexes.
+  - Implemented typed client factory `createPrismaClient(options)` using `@prisma/adapter-pg`, zero-connection import safety, and sanitized error messages.
+  - Re-exported `PrismaClient`, `Prisma`, models, and enums from generated client ESM output.
+  - Added offline Vitest test suite (`packages/database/test/client.spec.ts` with 19 tests) validating factory options, environment variable fallback, error handling without credential leakage, schema invariants, and domain model delegates.
+- **Initial PostgreSQL Migration, Disposable Database Harness, and Live Integration Tests (`packages/database`)**:
+  - Generated, reviewed, and applied initial Prisma migration (`prisma/migrations/20261110151711_init/migration.sql`) creating all 10 domain tables, 5 native PostgreSQL enums, composite unique indexes, query indexes, and referential foreign keys.
+  - Provided root Docker Compose harness (`docker-compose.yml`) running `postgres:17-alpine` bound strictly to `127.0.0.1:5432:5432` with healthcheck `pg_isready` and named volume `flowforge_postgres_data`.
+  - Added database initialization script (`infra/docker/init-databases.sh`) provisioning isolated `flowforge_dev` and `flowforge_test` databases.
+  - Implemented migration commands (`db:migrate:dev`, `db:migrate:deploy`, `db:migrate:status`) in `@flowforge/database`.
+  - Implemented dedicated live integration test suite (`packages/database/test/integration/live-schema.spec.ts`) with 12 tests validating PostgreSQL unique constraints (`P2002`), foreign key restrictions (`onDelete: Restrict`), child runtime cascade deletions (`onDelete: Cascade`), reviewer audit retention (`onDelete: SetNull`), complex JSONB round-tripping, and outbox polling indexes.
+  - Established strict safety guard (`assertDisposableDatabase`) preventing live integration tests from running against non-test or non-local databases.
+  - Decoupled test configurations: offline unit tests (`vitest.config.ts`, 19 tests) execute without database dependencies, while live integration tests (`vitest.integration.config.ts`, 12 tests) execute against the disposable PostgreSQL harness.
+  - Integrated PostgreSQL service container and automated migration deployment and live integration testing into GitHub Actions CI (`.github/workflows/ci.yml`).
+
 ### Changed
 
 - **Transactional Outbox Clarification**: Explicitly distinguished durable PostgreSQL outbox persistence from ephemeral Redis Pub/Sub / SSE delivery in PRD and Architecture documents.

@@ -31,6 +31,7 @@ flowforge-ai/
 │   └── worker/         # Background worker process foundation (@flowforge/worker)
 ├── packages/           # Shared libraries and domain packages
 │   ├── contracts/      # Shared contracts, DTOs & schemas (@flowforge/contracts)
+│   ├── database/       # PostgreSQL/Prisma domain schema & client (@flowforge/database)
 │   └── workflow-core/  # Pure workflow graph analysis & DAG engine (@flowforge/workflow-core)
 ├── docs/               # Architecture documents and ADRs
 │   └── adr/            # Architecture Decision Records
@@ -105,6 +106,66 @@ The `@flowforge/contracts` package provides framework-agnostic TypeScript contra
 - **Test**: `pnpm --filter @flowforge/contracts test` (compiles declarations, runs compile-time type tests, and executes Vitest runtime schema tests)
 - **Lint**: `pnpm --filter @flowforge/contracts lint`
 
+## Database Package
+
+The `@flowforge/database` package provides the PostgreSQL domain schema and typed client factory using Prisma 7 and `@prisma/adapter-pg`:
+
+- **Prisma 7 Architecture**: Configured with a provider-only datasource in `prisma/schema.prisma` (`datasource db { provider = "postgresql" }`) and dynamic database URL resolution in `prisma.config.ts` via `import { defineConfig } from 'prisma/config'`. This allows offline validation and client generation even when `DATABASE_URL` is completely unset.
+- **Client Generation**: Uses `provider = "prisma-client"` with output to `./src/generated/client` and compiles to NodeNext ESM with rewritten `.js` import paths.
+- **Client Factory**: `createPrismaClient(options)` initializes a type-safe `PrismaClient` using `@prisma/adapter-pg` against `options.connectionString` or `process.env.DATABASE_URL`. Importing the package or factory does not establish an eager connection, ensuring zero network overhead until `$connect()` or an operational query executes.
+- **Domain Models (10)**:
+  - `User`: System users with unique email, workspace memberships, authored workflows, and approval assignments.
+  - `Workspace`: Multi-tenant workspace boundaries with unique slug and cascading member/workflow/execution relationships.
+  - `WorkspaceMember`: Membership join model associating users to workspaces with role assignments (`OWNER`, `ADMIN`, `MEMBER`) and unique `[workspaceId, userId]` constraints.
+  - `Workflow`: High-level workflow entity scoped to workspaces with mutable `draftGraph Json?`, foreign keys to creator (`onDelete: Restrict`) and workspace (`onDelete: Restrict`), versions relation, and executions relation.
+  - `WorkflowVersion`: Immutable published workflow snapshot with `versionNumber`, full JSON workflow graph definition (`definition`), unique `[workflowId, versionNumber]` constraint, foreign key to workflow (`onDelete: Restrict`), and executions relation.
+  - `Execution`: Workflow execution instances tracking execution status, input/output/error JSON payloads, execution timestamps, and conservative referential integrity (`onDelete: Restrict` on `Workspace`, `Workflow`, and `WorkflowVersion` to prevent deletion of parent entities while executions exist).
+  - `NodeExecution`: Granular node-level execution tracking with node type, execution state, attempt counter (`attempt Int @default(1)`), input/output/error payloads, and unique `[executionId, nodeId]` constraint.
+  - `ExecutionEvent`: Append-only event audit log for executions tracking event types, structured JSON payloads, and strictly unique sequence numbers (`@@unique([executionId, sequence])`).
+  - `ApprovalRequest`: Human-in-the-loop approval gate state with assigned approvers, actioned users (`onDelete: SetNull`), review status, and action payloads.
+  - `OutboxEvent`: Transactional outbox event store for reliable at-least-once asynchronous event publishing with status tracking, retry counts, error tracking, and unique idempotency keys (`idempotencyKey String? @unique`).
+- **Enums (5)**: `WorkspaceRole`, `ExecutionStatus`, `NodeExecutionStatus`, `ApprovalStatus`, `OutboxStatus`.
+- **Scripts**:
+  - `db:validate`: `pnpm --filter @flowforge/database db:validate` (validates schema definition offline)
+  - `db:generate`: `pnpm --filter @flowforge/database db:generate` (generates Prisma 7 client into `src/generated/client`)
+  - `db:migrate:dev`: `pnpm --filter @flowforge/database db:migrate:dev` (creates and applies Prisma migrations to development database)
+  - `db:migrate:deploy`: `pnpm --filter @flowforge/database db:migrate:deploy` (deploys pending Prisma migrations to target database)
+  - `db:migrate:status`: `pnpm --filter @flowforge/database db:migrate:status` (checks migration status against target database)
+  - `build`: `pnpm --filter @flowforge/database build` (generates client and compiles TypeScript declarations to `dist/`)
+  - `test`: `pnpm --filter @flowforge/database test` (builds client, typechecks tests, and executes offline Vitest unit suite)
+  - `test:integration`: `pnpm --filter @flowforge/database test:integration` (executes live PostgreSQL constraint and relationship tests against disposable test database)
+  - `typecheck`: `pnpm --filter @flowforge/database typecheck`
+  - `lint`: `pnpm --filter @flowforge/database lint`
+
+### Local Database Infrastructure & Migrations
+
+For local development and testing, a root Docker Compose environment is provided:
+
+- **Start PostgreSQL**: `docker compose up -d postgres` starts `postgres:17-alpine` bound strictly to loopback `127.0.0.1:5432:5432` with named volume `flowforge_postgres_data`.
+- **Inspect Service Identity**:
+  - `docker compose ps`: View container status and health (`healthy`).
+  - `docker compose port postgres 5432`: Confirm port mapping to `127.0.0.1:5432`.
+  - Identity verification query: `SELECT current_database(), current_user, version(), inet_server_port();`.
+- **Stop Service Safely**: `docker compose down` stops the container while safely preserving persistent volumes. (Avoid `-v` / `--volumes` unless intentional database destruction is desired).
+- **Database Provisioning**: `infra/docker/init-databases.sh` automatically provisions two isolated databases:
+  - `flowforge_dev`: Dedicated local development database.
+  - `flowforge_test`: Disposable integration-testing database.
+- **Initial Migration**: `prisma/migrations/20261110151711_init/migration.sql` creates all 10 domain tables, 5 native PostgreSQL enums, composite unique constraints, indexes, and referential foreign keys.
+- **Migration Status Check**: `pnpm --filter @flowforge/database db:migrate:status` safely checks migration state without applying changes.
+- **Referential Retention Model**:
+  - `onDelete: Restrict`: Guarded parent relationships prevent cascade destruction of critical data. Deleting a `Workflow` with `WorkflowVersion`s or `Execution`s is rejected; deleting a `WorkflowVersion` with `Execution`s is rejected; deleting a `Workspace` with `Workflow`s or `Execution`s is rejected; deleting a `User` who created a `Workflow` is rejected.
+  - `onDelete: Cascade`: Execution runtime child records (`NodeExecution`, `ExecutionEvent`, `ApprovalRequest`) cascade on deletion of their parent `Execution`.
+  - `onDelete: SetNull`: Reviewer/approver user audit references (`assignedToUserId`, `actionedByUserId`) on `ApprovalRequest` are preserved when a user account is deleted, nullifying the user foreign key without destroying the audit record.
+- **Strict Integration-Test Safety Guard**:
+  - Live integration tests require `FLOWFORGE_TEST_DATABASE_URL` and strictly reject falling back to `DATABASE_URL`.
+  - URL validation (`assertTestDatabaseUrl`) requires exact database name `flowforge_test` (substring matching strictly forbidden), approved local or CI hostnames (`localhost`, `127.0.0.1`, `postgres`), and explicit authorized port (5432).
+  - Runtime verification (`verifyLiveTestDatabaseIdentity`) verifies `current_database() === 'flowforge_test'` before any test write occurs.
+- **Database Guarantees & Service-Layer Boundaries**:
+  - Column identifiers are camelCase matching Prisma models (e.g. `workspaceId`, `createdById`), not snake_case (`@map` is not used).
+  - Primary keys are PostgreSQL `TEXT` columns populated with UUID strings client-side by Prisma (`@default(uuid())`), not native PostgreSQL `UUID` column types.
+  - Schema-level foreign keys prevent orphaned children, but cross-tenant workspace scoping (ensuring an execution references a workflow within the same workspace) remains an application repository/service obligation.
+  - Future version number allocation must acquire a pessimistic row lock on the parent `Workflow` row (`SELECT id FROM "Workflow" WHERE id = $1 FOR UPDATE`) within a transaction before computing the next version number, as `SELECT MAX(...) ... FOR UPDATE` is rejected on aggregate functions by PostgreSQL.
+
 ## Workflow Core Package
 
 The `@flowforge/workflow-core` package provides pure, framework-independent workflow graph analysis algorithms and deterministic topological ordering:
@@ -167,6 +228,8 @@ Automated testing is configured using [Vitest](https://vitest.dev):
 - **Run Worker Smoke Tests**: `pnpm --filter @flowforge/worker test` (builds and executes compiled process smoke testing)
 - **Run Contracts Tests**: `pnpm --filter @flowforge/contracts test` (compiles declarations, executes compile-time type tests, and runs Vitest runtime schema tests)
 - **Run Workflow Core Tests**: `pnpm --filter @flowforge/workflow-core test` (compiles declarations, executes compile-time type checks, and runs Vitest DAG analysis tests)
+- **Run Database Tests**: `pnpm --filter @flowforge/database test` (generates Prisma client, compiles declarations, typechecks test configs, and runs offline Vitest client, domain model, and safety-guard unit tests across 41 tests)
+- **Run Live Database Integration Tests**: `FLOWFORGE_TEST_DATABASE_URL="..." pnpm --filter @flowforge/database test:integration` (runs live PostgreSQL constraint and relationship tests against authorized disposable test database)
 - **Monorepo Test Pipeline**: `pnpm run test` (executes Turborepo test task across configured packages with dependencies built first)
 
 ### Testing Approaches
@@ -176,11 +239,13 @@ Automated testing is configured using [Vitest](https://vitest.dev):
 - **Shared Contracts Dual Testing**:
   - _Compile-Time Type Tests_: Uses native `tsc --noEmit -p tsconfig.test.json` with `@ts-expect-error` directives to verify contract shape, property requirements, and readonly constraints directly against the public package entrypoint.
   - _Runtime Schema Tests_: Uses Vitest (`packages/contracts/test/workflow-schema.spec.ts`) to validate positive parsing, structural data preservation, and negative rejections (unknown node kinds, empty/whitespace IDs, non-finite positions, non-JSON configs, extra keys).
-- **Workflow Core Graph Analysis & Boundary Topology Testing**: Uses Vitest (`packages/workflow-core/test`) to validate DAG algorithms, deterministic lexicographic ordering, parallel edge handling, cycle detection, CONDITION branch rules, static reachability, node-output ancestor integrity, input field reference scope, entry/terminal boundary topology, and branch-conditioned path coverage across 322 test cases.
+- **Workflow Core Graph Analysis & Boundary Topology Testing**: Uses Vitest (`packages/workflow-core/test`) to validate DAG algorithms, deterministic lexicographic ordering, parallel edge handling, cycle detection, CONDITION branch rules, static reachability, node-output ancestor integrity, input field reference scope, entry/terminal boundary topology, and branch-conditioned path coverage across 389 test cases.
+- **Database Client, Schema & Safety Guard Testing**: Uses Vitest (`packages/database/test/client.spec.ts` and `packages/database/test/safety-guard.spec.ts`) to validate client factory initialization, zero-connection import safety, offline operation with unset DATABASE_URL, error handling without credential leakage, model delegates, schema invariants, typed domain shapes, and strict URL/environment safety guard rejection/acceptance rules across 41 offline unit test cases.
+- **Database Live Integration Testing**: Uses Vitest (`packages/database/test/integration/live-schema.spec.ts`) to validate PostgreSQL-enforced unique constraints, compound indexes, restrictive foreign key retention (`onDelete: Restrict`), child runtime cascade deletions (`onDelete: Cascade`), reviewer audit preservation (`onDelete: SetNull`), transactional outbox polling indexes, and complex JSONB payload round-tripping across 12 live test cases against a disposable PostgreSQL database authorized strictly via `FLOWFORGE_TEST_DATABASE_URL`.
 
 ## Continuous Integration
 
-Automated continuous integration is defined in [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) and executes on Ubuntu runners (`ubuntu-latest`) using Node.js 26 and pnpm 12.
+Automated continuous integration is defined in [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) and executes on Ubuntu runners (`ubuntu-latest`) using Node.js 26 and pnpm 12 with a dedicated `postgres:17-alpine` service container.
 
 ### CI Workflow Triggers
 
@@ -196,14 +261,18 @@ The single `quality-and-tests` job validates the entire engineering foundation w
 2. **Code Formatting Check**: `pnpm run format:check`
 3. **Root ESLint Check**: `pnpm run lint:root`
 4. **Workspace ESLint Check**: `pnpm run lint`
-5. **Workspace Package Build**: `pnpm run build`
-6. **Workspace Production Typecheck**: `pnpm run typecheck`
-7. **Test Configuration Typechecks**:
+5. **Database Schema Validation**: `pnpm --filter @flowforge/database db:validate`
+6. **Workspace Package Build**: `pnpm run build`
+7. **Workspace Production Typecheck**: `pnpm run typecheck`
+8. **Test Configuration Typechecks**:
    - `pnpm --filter @flowforge/api typecheck:test`
    - `pnpm --filter @flowforge/worker typecheck:test`
    - `pnpm --filter @flowforge/contracts typecheck:test`
    - `pnpm --filter @flowforge/workflow-core typecheck:test`
-8. **Automated Test Suite**: `pnpm run test` (API unit/e2e tests, worker process smoke test, contracts tests, workflow-core DAG analysis tests)
+   - `pnpm --filter @flowforge/database typecheck:test`
+9. **Automated Offline Test Suite**: `pnpm run test` (API unit/e2e tests, worker process smoke test, contracts tests, workflow-core DAG analysis tests, database client and schema tests)
+10. **Database Migration Deployment in CI**: `pnpm --filter @flowforge/database db:migrate:deploy` against CI PostgreSQL service container
+11. **Live Database Integration Tests in CI**: `pnpm --filter @flowforge/database test:integration` against CI PostgreSQL service container
 
 Developers can execute these exact commands locally in sequence to reproduce CI validation.
 

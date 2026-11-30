@@ -1,0 +1,43 @@
+{
+  "name": "@flowforge/database",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "db:validate": "prisma validate --config=./prisma.config.ts",
+    "db:generate": "prisma generate --config=./prisma.config.ts",
+    "db:migrate:dev": "prisma migrate dev --config=./prisma.config.ts",
+    "db:migrate:deploy": "prisma migrate deploy --config=./prisma.config.ts",
+    "db:migrate:status": "prisma migrate status --config=./prisma.config.ts",
+    "build": "pnpm run db:generate && tsc -p tsconfig.build.json",
+    "lint": "eslint src test",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck:test": "tsc --noEmit -p tsconfig.test.json",
+    "test:unit": "vitest run",
+    "test:watch": "vitest",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "test": "pnpm run build && pnpm run typecheck:test && vitest run"
+  },
+  "dependencies": {
+    "@prisma/adapter-pg": "7.9.1",
+    "@prisma/client": "7.9.1",
+    "pg": "8.16.3"
+  },
+  "devDependencies": {
+    "@types/pg": "8.16.0",
+    "prisma": "7.9.1",
+    "vitest": "5.1.0"
+  }
+}
