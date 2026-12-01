@@ -81,3 +81,49 @@ export {
   type PublishedWorkflowVersionSummary,
   type PublishedWorkflowVersionDetail,
 } from './publishing/workflow-publication.js';
+
+export {
+  EXECUTION_AGGREGATE_TYPE,
+  EXECUTION_REQUESTED_EVENT_TYPE,
+  EXECUTION_REQUESTED_PAYLOAD_VERSION,
+  buildExecutionRequestedOutboxPayload,
+  type ExecutionRequestedOutboxPayload,
+  type BuildExecutionRequestedOutboxPayloadInput,
+} from './outbox/outbox-event-types.js';
+
+export {
+  insertExecutionRequestedOutboxEvent,
+  classifyOutboxUniqueConflict,
+  isOutboxIdempotencyConflict,
+  type InsertExecutionRequestedOutboxEventInput,
+  type CreatedOutboxEventSummary,
+  type OutboxUniqueConflictClassification,
+} from './outbox/transactional-outbox.js';
+
+export {
+  SUPPORTED_EXECUTION_TRIGGER_TYPES,
+  type SupportedExecutionTriggerType,
+  type CreateExecutionRequestInput,
+  type ExecutionSummary,
+  type ExecutionDetail,
+  type CreateExecutionRequestOutcomeStatus,
+  type CreateExecutionRequestResult,
+  type ExecutionListOptions,
+} from './execution/execution-types.js';
+
+export {
+  MAX_IDEMPOTENCY_KEY_LENGTH,
+  IDEMPOTENCY_KEY_PATTERN,
+  MAX_EXECUTION_INPUT_DEPTH,
+  MAX_EXECUTION_INPUT_BYTES,
+  validateExecutionTriggerType,
+  validateIdempotencyKey,
+  deriveNamespacedOutboxIdempotencyKey,
+  parseAndValidateExecutionJsonInput,
+  computeExecutionRequestFingerprint,
+  type ExecutionInputCanonicalDescriptor,
+  type ParsedExecutionJsonInput,
+  type ExecutionRequestFingerprintInput,
+} from './execution/execution-validation.js';
+
+export { ExecutionRepository } from './execution/execution.repository.js';

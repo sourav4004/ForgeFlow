@@ -1077,11 +1077,47 @@ To maintain technical integrity and prevent false assumptions, verification evid
 
 ---
 
+### Milestone 2C-C3A — Tenant-Safe Execution Persistence and Atomic Transactional Outbox Creation
+
+- **Date**: 2026-12-01
+- **Status**: `COMPLETED`
+- **Scope**: Implement tenant-safe queued execution persistence (`ExecutionRepository`), workspace execution authorization, atomic transactional `EXECUTION_REQUESTED` outbox creation inside the same database transaction, workspace-namespaced idempotency with fingerprint mismatch detection and concurrent `P2002` recovery, strict JSON input bounds (`DbNull` vs `JsonNull`), and tenant-scoped execution read/list APIs while leaving outbox polling (`2C-C3B`) and worker execution (`Phase 3`) out of scope.
+- **Files Created**:
+  - `packages/database/src/outbox/outbox-event-types.ts`
+  - `packages/database/src/outbox/transactional-outbox.ts`
+  - `packages/database/src/execution/execution-types.ts`
+  - `packages/database/src/execution/execution-validation.ts`
+  - `packages/database/src/execution/execution.repository.ts`
+  - `packages/database/test/execution-repository.spec.ts`
+  - `packages/database/test/integration/execution-outbox.spec.ts`
+- **Files Modified**:
+  - `packages/database/src/access/workspace-access.ts` (activated `execution:read` for `OWNER`/`ADMIN`/`MEMBER` and `execution:start` for `OWNER`/`ADMIN`)
+  - `packages/database/src/index.ts` (exported execution repository, outbox writer, validation helpers, and types)
+  - `packages/database/test/workspace-access.spec.ts`
+  - `README.md`
+  - `DEVELOPMENT_PLAN.md`
+  - `DEVELOPMENT_LOG.md`
+  - `CHANGELOG.md`
+- **Deliverables**:
+  - Authorization & Policy Activation: Added `execution:read` (`OWNER`, `ADMIN`, `MEMBER`) and `execution:start` (`OWNER`, `ADMIN`) to `WORKSPACE_PERMISSION_MATRIX` while keeping non-members and deferred capabilities blocked fail-closed.
+  - Transactional Outbox Writer (`outbox/outbox-event-types.ts`, `outbox/transactional-outbox.ts`): Atomically writes `OutboxEvent` (`aggregateType: 'Execution'`, `aggregateId: execution.id`, `eventType: 'EXECUTION_REQUESTED'`, `status: PENDING`, `retryCount: 0`, `nextRetryAt: execution.createdAt`) storing versioned payload metadata (`schemaVersion: 1`, `executionId`, `workspaceId`, `workflowId`, `workflowVersionId`, `triggerType`, `requestedByUserId`, `requestFingerprint`) without duplicating execution `input`.
+  - Validation, JSON Input & Fingerprint Helpers (`execution/execution-validation.ts`): Restricts `triggerType` to `'MANUAL'`, requires non-empty `idempotencyKey` (`[A-Za-z0-9._:-]{1,128}`) before opening any database transaction, derives tenant-isolated SHA-256 `OutboxEvent.idempotencyKey` (`exec_req_v1:<hex>`) without falling back to random keys or null keys, preserves omitted (`Prisma.DbNull`) vs explicit `null` (`Prisma.JsonNull`) vs valid plain JSON objects/arrays bounded to max depth `32` and `262,144` UTF-8 bytes, and computes canonical SHA-256 request fingerprints across actor, workspace, workflow, version, trigger type, and input descriptor.
+  - Execution Persistence & Reads (`execution/execution.repository.ts`): Inside one interactive transaction, `createExecutionRequest` validates `execution:start` membership and `WorkflowVersion -> Workflow -> Workspace` ownership, performs fast-path idempotent reuse checking, creates `Execution` (`status: PENDING`, `startedAt: null`, `completedAt: null`) alongside `OutboxEvent`, and recovers concurrent `P2002` idempotency conflicts (`classifyOutboxUniqueConflict`) fail-closed via one fresh independently authorized lookup verifying full outbox payload identity and matching `Execution` (`reused_existing` vs `ConflictError`), never relying on error message text alone and never replaying on unrelated constraints. Added tenant-scoped `getExecutionById` and filtered bounded cursor-paginated `listExecutions`.
+- **Verification**: `[AGENT-LOCAL]`
+  - Offline unit suite (`@flowforge/database` and full monorepo `turbo run test --force`), `pnpm install --frozen-lockfile`, ESLint, Prettier, TypeScript builds, and Node ESM runtime smoke test verified passing.
+  - Live PostgreSQL 17 integration suite (`pnpm --filter @flowforge/database test:integration`) passed twice consecutively against disposable `flowforge_test` across all 4 integration suites (`live-schema.spec.ts`, `tenant-repositories.spec.ts`, `workflow-publication.spec.ts`, `execution-outbox.spec.ts`) with zero residual fixture rows after teardown.
+- **Known Limitations**:
+  - Request idempotency deduplication relies on retaining the `OutboxEvent` row (`idempotencyKey`), because the schema has no separate permanent idempotency ledger table; future outbox cleanup/archival must respect the deduplication retention window.
+  - Exactly-once durable request persistence (`Execution` + `OutboxEvent`) does not imply exactly-once downstream worker execution; worker/outbox delivery remains at-least-once and still requires idempotent consumers.
+  - Outbox polling/locking (`SELECT ... FOR UPDATE SKIP LOCKED`), Redis/BullMQ queue dispatch, worker execution state transitions, and webhook/cron triggers remain deferred to Milestone 2C-C3B and Phase 3.
+
+---
+
 ## 4. Upcoming Work
 
 ### Phase 2C — Database & Persistence (`packages/database`)
 
-- **Milestone 2C-C3**: Execution State, Node Checkpoints, Approval & Outbox Repositories.
+- **Milestone 2C-C3B**: Transactional Outbox Polling (`SKIP LOCKED`), Delivery Transitions, Checkpoints & Approval Repositories.
 
 ---
 

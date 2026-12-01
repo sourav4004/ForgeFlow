@@ -219,6 +219,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Implemented workspace-scoped `SELECT ... FOR UPDATE` row locking inside interactive transactions to prevent draft-update/publish races and allocate sequential per-workflow version numbers safely.
   - Implemented canonical detached snapshot normalization (`canonicalizeWorkflowGraphSnapshot`, `areCanonicalDefinitionsEqual`) with deterministic duplicate-publish suppression (`created` vs `reused_latest`) and sanitized typed error classes (`WorkflowDraftMissingError`, `WorkflowPublishValidationError`).
   - Added offline unit tests (`workflow-publication.spec.ts`) and live PostgreSQL 17 publication/concurrency integration suite (`test/integration/workflow-publication.spec.ts`), verified across two consecutive runs against PostgreSQL 17.
+- **Tenant-Safe Execution Persistence & Transactional Outbox Creation (`packages/database`, Milestone 2C-C3A)**:
+  - Activated `execution:read` (`OWNER`, `ADMIN`, `MEMBER`) and `execution:start` (`OWNER`, `ADMIN`) in `WORKSPACE_PERMISSION_MATRIX`.
+  - Implemented transactional outbox event builder and writer (`outbox/outbox-event-types.ts`, `outbox/transactional-outbox.ts`) emitting versioned `EXECUTION_REQUESTED` events immediately eligible for `(status, nextRetryAt)` polling without duplicating sensitive execution input payloads.
+  - Implemented `ExecutionRepository` (`createExecutionRequest`, `getExecutionById`, `listExecutions`) requiring mandatory non-empty client `idempotencyKey` values, atomic `Execution` (`PENDING`, `startedAt: null`, `completedAt: null`) + `OutboxEvent` creation, `WorkflowVersion -> Workflow -> Workspace` ownership enforcement, strict `'MANUAL'` trigger validation, bounded strict JSON validation (`DbNull` vs `JsonNull`), tenant-namespaced idempotency keys with request fingerprinting and fail-closed `P2002` classification/recovery, and bounded filtered cursor pagination. Documented outbox retention vs deduplication window and at-least-once consumer boundaries.
+  - Added offline unit tests (`execution-repository.spec.ts`) and live PostgreSQL 17 integration/concurrency suite (`test/integration/execution-outbox.spec.ts`), verified across two consecutive runs against PostgreSQL 17.
 
 ### Changed
 
