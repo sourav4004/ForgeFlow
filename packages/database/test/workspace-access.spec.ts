@@ -37,10 +37,11 @@ describe('@flowforge/database - Workspace Access Policy & Authorization Matrix',
       }
     });
 
-    it('allows OWNER and ADMIN to create and update workflow drafts, while denying MEMBER', () => {
+    it('allows OWNER and ADMIN to create, update, and publish workflows, while denying MEMBER', () => {
       const writePermissions: ActiveWorkspacePermission[] = [
         'workflow:draft:create',
         'workflow:draft:update',
+        'workflow:publish',
       ];
 
       for (const perm of writePermissions) {
@@ -59,7 +60,6 @@ describe('@flowforge/database - Workspace Access Policy & Authorization Matrix',
     it('fails closed for all deferred permissions across all roles', () => {
       const deferredPermissions: DeferredWorkspacePermission[] = [
         'workspace:members:manage',
-        'workflow:publish',
         'workflow:delete',
       ];
 
@@ -167,7 +167,7 @@ describe('@flowforge/database - Workspace Access Policy & Authorization Matrix',
         ),
       ).rejects.toThrow(AccessDeniedError);
       await expect(
-        requireWorkspaceMembership(fakeDb, 'usr-1', 'ws-1', 'workflow:publish'),
+        requireWorkspaceMembership(fakeDb, 'usr-1', 'ws-1', 'workflow:delete'),
       ).rejects.toThrow(AccessDeniedError);
 
       expect(queryCalled).toBe(false);

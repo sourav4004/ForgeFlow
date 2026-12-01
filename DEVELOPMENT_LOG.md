@@ -1,9 +1,9 @@
 # FlowForge AI — Engineering Progress Log
 
-**Document Version**: 1.9.0\
-**Current Milestone**: Phase 2C-C1 Complete / Milestone 2C-C2 (Upcoming)\
+**Document Version**: 1.10.0\
+**Current Milestone**: Phase 2C-C2 Complete / Milestone 2C-C3 (Upcoming)\
 **Status**: ACTIVE LOG\
-**Last Updated**: 2026-11-30
+**Last Updated**: 2026-12-01
 
 ---
 
@@ -1042,11 +1042,46 @@ To maintain technical integrity and prevent false assumptions, verification evid
 
 ---
 
+### Milestone 2C-C2 — Transactional Workflow Publishing and Immutable Workflow Versions
+
+- **Date**: 2026-12-01
+- **Status**: `COMPLETED`
+- **Scope**: Implement transactional workflow publication, workspace publish authorization, Phase 2B readiness validation gating, parent-row pessimistic locking (`FOR UPDATE`), deterministic canonical snapshot normalization, duplicate-publish suppression (`reused_latest`), and tenant-safe published version reads.
+- **Files Created**:
+  - `packages/database/src/publishing/publication-errors.ts`
+  - `packages/database/src/publishing/workflow-snapshot.ts`
+  - `packages/database/src/publishing/workflow-publication.ts`
+  - `packages/database/test/workflow-publication.spec.ts`
+  - `packages/database/test/integration/workflow-publication.spec.ts`
+- **Files Modified**:
+  - `packages/database/package.json` (declared `@flowforge/workflow-core: workspace:*`)
+  - `packages/database/src/access/workspace-access.ts` (activated `workflow:publish` for `OWNER` and `ADMIN`)
+  - `packages/database/src/index.ts` (exported publication repository, snapshot helpers, and errors)
+  - `packages/database/test/workspace-access.spec.ts`
+  - `pnpm-lock.yaml`
+  - `README.md`
+  - `DEVELOPMENT_PLAN.md`
+  - `DEVELOPMENT_LOG.md`
+  - `CHANGELOG.md`
+- **Deliverables**:
+  - Authorization & Policy Activation: Enabled `workflow:publish` in `WORKSPACE_PERMISSION_MATRIX` exclusively for `OWNER` and `ADMIN`; kept `workflow:delete` and `workspace:members:manage` deferred (`[]`).
+  - Locking & Draft Consistency (`WorkflowPublicationRepository.publishWorkflow`): Executes in a single interactive Prisma transaction (`READ COMMITTED`), verifies active `workflow:publish` membership, locks strictly the parent `Workflow` row via parameterized `$queryRaw` (`SELECT "id" FROM "Workflow" WHERE "id" = $1 AND "workspaceId" = $2 FOR UPDATE`), reloads `draftGraph` inside the locked transaction to eliminate TOCTOU races, rejects SQL NULL drafts (`WorkflowDraftMissingError`), runs `validateWorkflowPublishReadiness`, and allocates sequential `versionNumber` (`1, 2, 3, ...`) independently per workflow.
+  - Validation Diagnostics: Rejects blocked graphs (`WorkflowPublishValidationError`) preserving sanitized stage-tagged `blockingIssues`; allows `checks_passed_with_advisories` preserving `advisories` and `topologicalNodeIds`.
+  - Duplicate Publication & Snapshot Immutability: Normalizes object keys via `canonicalizeWorkflowGraphSnapshot` while preserving array ordering; suppresses identical consecutive publishes (`status: 'reused_latest'`) inside the lock while allowing re-publication of older definitions after a later version (`v1 -> v2 -> v3`).
+  - Version Reads: Added tenant-scoped `listPublishedVersions` (`versionNumber DESC, id ASC`, bounded cursor pagination rejecting cross-tenant cursors), `getPublishedVersion`, and `getLatestPublishedVersion`.
+- **Verification**: `[AGENT-LOCAL]`
+  - Offline unit suite (`70` tests in `@flowforge/database`, `904` total across monorepo), static formatting, ESLint, TypeScript builds, and ESM runtime smoke test passing.
+  - Live PostgreSQL 17 integration suite (`pnpm --filter @flowforge/database test:integration`) passed twice consecutively against disposable `flowforge_test` (`41` tests across 3 files: `12` live schema + `19` tenant repositories + `10` publication/concurrency tests) with zero residual fixture rows after teardown.
+- **Known Limitations**:
+  - `READ COMMITTED` transactions rely on upstream auth + short transaction lifetime; instantaneous cross-session role revocation during queued locks and SQL-level `WorkflowVersion` trigger protection remain deferred hardening items.
+
+---
+
 ## 4. Upcoming Work
 
 ### Phase 2C — Database & Persistence (`packages/database`)
 
-- **Milestone 2C-C2**: Immutable Workflow Versioning, Execution State & Outbox Repositories.
+- **Milestone 2C-C3**: Execution State, Node Checkpoints, Approval & Outbox Repositories.
 
 ---
 

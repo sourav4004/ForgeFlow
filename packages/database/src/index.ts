@@ -61,3 +61,23 @@ export {
   type UpdateWorkflowMetadataInput,
   type UpdateWorkflowDraftGraphInput,
 } from './repositories/workflow.repository.js';
+
+export {
+  WorkflowDraftMissingError,
+  WorkflowPublishValidationError,
+} from './publishing/publication-errors.js';
+
+export {
+  canonicalizeJsonValue,
+  canonicalizeWorkflowGraphSnapshot,
+  serializeCanonicalJson,
+  areCanonicalDefinitionsEqual,
+} from './publishing/workflow-snapshot.js';
+
+export {
+  WorkflowPublicationRepository,
+  type PublishWorkflowOutcomeStatus,
+  type PublishWorkflowResult,
+  type PublishedWorkflowVersionSummary,
+  type PublishedWorkflowVersionDetail,
+} from './publishing/workflow-publication.js';

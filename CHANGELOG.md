@@ -213,6 +213,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Integrated `@flowforge/contracts` `WorkflowGraphSchema` for structural draft validation (`validateWorkflowDraftGraph`) supporting `Prisma.DbNull` SQL NULL and incomplete drafts while rejecting malformed inputs prior to transactions.
   - Added bounded deterministic cursor pagination (`DEFAULT_PAGE_LIMIT = 20`, `MAX_PAGE_LIMIT = 100`) and sanitized typed error hierarchy (`AccessDeniedError`, `ResourceNotFoundError`, `ValidationFailedError`, `ConflictError`, `mapPrismaRepositoryError`).
   - Added offline unit tests (`workspace-access.spec.ts`, `repository-utils.spec.ts`) and cross-tenant live integration suite (`test/integration/tenant-repositories.spec.ts`), verified against PostgreSQL 17.
+- **Transactional Workflow Publishing & Immutable Versions (`packages/database`, Milestone 2C-C2)**:
+  - Activated `workflow:publish` permission in `WORKSPACE_PERMISSION_MATRIX` for `OWNER` and `ADMIN` (denying `MEMBER`, non-members, and deferred operations).
+  - Implemented `WorkflowPublicationRepository` (`publishWorkflow`, `listPublishedVersions`, `getPublishedVersion`, `getLatestPublishedVersion`) consuming `@flowforge/workflow-core` `validateWorkflowPublishReadiness`.
+  - Implemented workspace-scoped `SELECT ... FOR UPDATE` row locking inside interactive transactions to prevent draft-update/publish races and allocate sequential per-workflow version numbers safely.
+  - Implemented canonical detached snapshot normalization (`canonicalizeWorkflowGraphSnapshot`, `areCanonicalDefinitionsEqual`) with deterministic duplicate-publish suppression (`created` vs `reused_latest`) and sanitized typed error classes (`WorkflowDraftMissingError`, `WorkflowPublishValidationError`).
+  - Added offline unit tests (`workflow-publication.spec.ts`) and live PostgreSQL 17 publication/concurrency integration suite (`test/integration/workflow-publication.spec.ts`), verified across two consecutive runs against PostgreSQL 17.
 
 ### Changed
 
