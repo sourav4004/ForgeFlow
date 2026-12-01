@@ -1,9 +1,9 @@
 # FlowForge AI — Engineering Progress Log
 
-**Document Version**: 1.8.0\
-**Current Milestone**: Phase 2C-B Complete / Milestone 2C-C (Upcoming)\
+**Document Version**: 1.9.0\
+**Current Milestone**: Phase 2C-C1 Complete / Milestone 2C-C2 (Upcoming)\
 **Status**: ACTIVE LOG\
-**Last Updated**: 2026-11-10
+**Last Updated**: 2026-11-30
 
 ---
 
@@ -1003,11 +1003,50 @@ To maintain technical integrity and prevent false assumptions, verification evid
 
 ---
 
+### Milestone 2C-C1 — Tenant-Safe Repository Foundation and Workspace Access Enforcement
+
+- **Date**: 2026-11-30
+- **Status**: `COMPLETED`
+- **Scope**: Build the tenant-safe persistence foundation in `@flowforge/database`: centralized workspace role-permission authorization policy, trusted actor identity boundary, read-only workspace repository, tenant-scoped workflow draft repository with structural contract validation (`Prisma.DbNull` for SQL NULL drafts), deterministic bounded cursor pagination, and sanitized domain error contracts.
+- **Files Created**:
+  - `packages/database/src/errors/repository-errors.ts`
+  - `packages/database/src/access/workspace-access.ts`
+  - `packages/database/src/repositories/pagination.ts`
+  - `packages/database/src/repositories/workspace.repository.ts`
+  - `packages/database/src/repositories/workflow-draft-validation.ts`
+  - `packages/database/src/repositories/workflow.repository.ts`
+  - `packages/database/test/workspace-access.spec.ts`
+  - `packages/database/test/repository-utils.spec.ts`
+  - `packages/database/test/integration/tenant-repositories.spec.ts`
+- **Files Modified**:
+  - `packages/database/package.json` (declared `@flowforge/contracts: workspace:*` dependency)
+  - `packages/database/src/index.ts` (exported stable public repository APIs, access policy, pagination, and error contracts)
+  - `pnpm-lock.yaml` (registered workspace link to `@flowforge/contracts`)
+  - `README.md`
+  - `DEVELOPMENT_PLAN.md`
+  - `DEVELOPMENT_LOG.md`
+  - `CHANGELOG.md`
+- **Deliverables**:
+  - Trusted Actor Identity Boundary: `TrustedActorContext` (`{ actorUserId }`) and `WorkspaceScopedActorContext` (`{ actorUserId, workspaceId }`). Documents explicitly that client-supplied user/workspace/workflow IDs are not proof of identity or membership until verified by an upstream auth layer; repository authorization checks actual `WorkspaceMember` rows in PostgreSQL.
+  - Centralized Role Policy (`WORKSPACE_PERMISSION_MATRIX`): Enforces `OWNER`/`ADMIN`/`MEMBER` reads (`workspace:read`, `workflow:list`, `workflow:read`), restricts `workflow:draft:create` and `workflow:draft:update` to `OWNER`/`ADMIN`, and fails closed for unknown roles, unknown permissions, invalid IDs, and deferred permissions (`workspace:members:manage`, `workflow:publish`, `workflow:delete`).
+  - Workspace Read Repository (`WorkspaceRepository`): Implements `listWorkspacesForUser`, `getAccessibleWorkspace`, and `getWorkspaceMembership`, filtering strictly by `members: { some: { userId: actorUserId } }` and returning identical `AccessDeniedError` / `null` responses for unknown and unauthorized workspaces.
+  - Workflow Draft Repository (`WorkflowRepository`): Implements `listWorkflows`, `getWorkflowById`, `createWorkflowDraft`, `updateWorkflowMetadata`, and `updateWorkflowDraftGraph`. All reads filter by `workspaceId`; creations bind `workspaceId` and `createdById` from `actor`; mutations execute inside short transactions using workspace-scoped `updateManyAndReturn` predicates combined with active membership checks, never touching `WorkflowVersion`, `Execution`, or `OutboxEvent`.
+  - Draft Graph Validation Boundary & SQL NULL Semantics: Uses `@flowforge/contracts` `WorkflowGraphSchema` via `validateWorkflowDraftGraph`, mapping cleared/null drafts via `Prisma.DbNull` to true SQL NULL (`"draftGraph" IS NULL`), preserving empty graphs `{ nodes: [], edges: [] }` and incomplete drafts as JSONB, while rejecting malformed structures before starting any transaction.
+  - Bounded Deterministic Pagination (`normalizePaginationOptions`): Default limit `20`, max limit `100`, deterministic `createdAt ASC, id ASC` ordering, and explicit validation rejecting cross-tenant cursors.
+  - Typed Error Hierarchy: `AccessDeniedError`, `ResourceNotFoundError`, `ValidationFailedError`, `ConflictError`, and `mapPrismaRepositoryError` (`P2002` -> `ConflictError`, `P2025` -> `ResourceNotFoundError`) concealing secrets while preserving real infrastructure errors.
+- **Verification**: `[AGENT-LOCAL]`
+  - Offline unit tests, static formatting, ESLint, TypeScript builds, and full monorepo offline test suite verified passing.
+  - Live PostgreSQL 17 integration suite (`pnpm --filter @flowforge/database test:integration`) passed twice consecutively against disposable `flowforge_test` (31 tests across 2 files: 12 live schema tests + 19 tenant-repository tests) with zero residual fixture rows after teardown.
+- **Known Limitations**:
+  - Mutations run inside short transactions under Prisma default isolation (`READ COMMITTED`); instantaneous cross-session membership revocation across concurrent requests requires stricter locking/isolation in a later security-hardening milestone.
+
+---
+
 ## 4. Upcoming Work
 
 ### Phase 2C — Database & Persistence (`packages/database`)
 
-- **Milestone 2C-C**: Workspace Authorization, Domain Repositories and Tenant-Boundary Invariants.
+- **Milestone 2C-C2**: Immutable Workflow Versioning, Execution State & Outbox Repositories.
 
 ---
 

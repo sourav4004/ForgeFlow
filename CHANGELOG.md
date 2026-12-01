@@ -206,6 +206,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Established strict safety guard (`assertDisposableDatabase`) preventing live integration tests from running against non-test or non-local databases.
   - Decoupled test configurations: offline unit tests (`vitest.config.ts`, 19 tests) execute without database dependencies, while live integration tests (`vitest.integration.config.ts`, 12 tests) execute against the disposable PostgreSQL harness.
   - Integrated PostgreSQL service container and automated migration deployment and live integration testing into GitHub Actions CI (`.github/workflows/ci.yml`).
+- **Tenant-Safe Repository Foundation & Workspace Access Enforcement (`packages/database`, Milestone 2C-C1)**:
+  - Implemented centralized workspace role-permission authorization policy (`WORKSPACE_PERMISSION_MATRIX`, `hasWorkspacePermission`, `assertWorkspacePermission`, `requireWorkspaceMembership`) failing closed on missing memberships, unknown workspaces, invalid actors, unknown roles, and deferred capabilities.
+  - Implemented `WorkspaceRepository` (`listWorkspacesForUser`, `getAccessibleWorkspace`, `getWorkspaceMembership`) enforcing user-scoped workspace discovery and anti-enumeration error parity.
+  - Implemented `WorkflowRepository` (`listWorkflows`, `getWorkflowById`, `createWorkflowDraft`, `updateWorkflowMetadata`, `updateWorkflowDraftGraph`) binding reads and conditional writes (`updateManyAndReturn`) strictly to verified workspace scope without mutating `WorkflowVersion`, `Execution`, or `OutboxEvent`.
+  - Integrated `@flowforge/contracts` `WorkflowGraphSchema` for structural draft validation (`validateWorkflowDraftGraph`) supporting `Prisma.DbNull` SQL NULL and incomplete drafts while rejecting malformed inputs prior to transactions.
+  - Added bounded deterministic cursor pagination (`DEFAULT_PAGE_LIMIT = 20`, `MAX_PAGE_LIMIT = 100`) and sanitized typed error hierarchy (`AccessDeniedError`, `ResourceNotFoundError`, `ValidationFailedError`, `ConflictError`, `mapPrismaRepositoryError`).
+  - Added offline unit tests (`workspace-access.spec.ts`, `repository-utils.spec.ts`) and cross-tenant live integration suite (`test/integration/tenant-repositories.spec.ts`), verified against PostgreSQL 17.
 
 ### Changed
 

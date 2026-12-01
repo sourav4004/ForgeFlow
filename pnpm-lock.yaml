@@ -286,6 +286,9 @@ importers:
 
   packages/database:
     dependencies:
+      '@flowforge/contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@prisma/adapter-pg':
         specifier: 7.9.1
         version: 7.9.1
