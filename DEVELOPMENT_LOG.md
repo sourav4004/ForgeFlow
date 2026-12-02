@@ -1218,11 +1218,44 @@ To maintain technical integrity and prevent false assumptions, verification evid
 
 ---
 
+### Milestone 2C-C4C — Secure ApprovalRequest Persistence, Authorized Human Decisions, Atomic Audit History and Concurrency Safety
+
+- **Date**: 2026-12-02
+- **Status**: `COMPLETED`
+- **Scope**: Implement attempt-bound `ApprovalRequest` creation, authorized human approve/reject decisions, terminal immutability, DB-clock expiration validation, sanitized decision payloads, atomic `ExecutionEvent` audit logging (`APPROVAL_REQUESTED`, `APPROVAL_APPROVED`, `APPROVAL_REJECTED`), and tenant-safe approval reads with a minimal additive attempt-identity migration and without implementing automatic `WAITING_FOR_APPROVAL` pause/resume, background expiry schedulers, or DAG execution.
+- **Files Created**:
+  - `packages/database/prisma/migrations/20261202154500_add_approval_request_attempt/migration.sql`
+  - `packages/database/src/approval/approval-types.ts`
+  - `packages/database/src/approval/approval-transition-policy.ts`
+  - `packages/database/src/approval/approval-validation.ts`
+  - `packages/database/src/approval/approval.repository.ts`
+  - `packages/database/test/approval-request.spec.ts`
+  - `packages/database/test/integration/approval-request-lifecycle.spec.ts`
+- **Files Modified**:
+  - `packages/database/prisma/schema.prisma` (added `nodeAttempt Int @default(1)` and `@@unique([nodeExecutionId, nodeAttempt])` on `ApprovalRequest`)
+  - `packages/database/src/access/workspace-access.ts` (added `approval:read` and `approval:decide` permissions)
+  - `packages/database/src/execution/execution-events.ts` (added `APPROVAL_REQUESTED`, `APPROVAL_APPROVED`, `APPROVAL_REJECTED` and `buildApprovalEventPayload`)
+  - `packages/database/src/index.ts` (exported `ApprovalRepository`, transition policy helpers, conflict error, validation helpers, constants, and types)
+  - `packages/database/test/workspace-access.spec.ts` (added `approval:read` and `approval:decide` role matrix checks)
+  - `README.md`, `ARCHITECTURE.md`, `DEVELOPMENT_PLAN.md`, `DEVELOPMENT_LOG.md`, `CHANGELOG.md`
+- **Deliverables**:
+  - Additive Migration (`20261202154500_add_approval_request_attempt`): Binds each `ApprovalRequest` row to `(nodeExecutionId, nodeAttempt)` in PostgreSQL so stale historical approvals cannot silently authorize retry attempts.
+  - Creation & Decision Boundaries (`approval.repository.ts`): Acquires row locks strictly in **Execution → NodeExecution → ApprovalRequest → ExecutionEvent** order (`FOR UPDATE`); validates `Execution.status === RUNNING`, `NodeExecution.status === RUNNING` at `expectedAttempt`, and published `WorkflowVersion.definition` `APPROVAL` gate config (`ApprovalNodeConfigSchema`). Human decisions fail closed unless the actor holds active workspace membership with `approval:decide` (`OWNER`/`ADMIN`), satisfies gate `policy.roles`, matches `assignedToUserId` when assigned, and resolves a non-expired `PENDING` request matching the active `NodeExecution.attempt`.
+  - Audit & Reads (`execution-events.ts`, `approval.repository.ts`): Emits shared-sequence `ExecutionEvent` audit entries atomically with mutations and provides tenant-safe `getApprovalRequest`, `listApprovalRequests`, and `listExecutionApprovals` excluding `actionPayload` from list summaries.
+- **Verification**: `[AGENT-LOCAL]`
+  - Offline unit tests (`126` in `@flowforge/database`, `960` across monorepo), Prettier, ESLint, Prisma validate/generate, TypeScript builds, and NodeNext ESM smoke import verified passing.
+  - Live PostgreSQL 17 integration suite (`pnpm --filter @flowforge/database test:integration`) passed twice consecutively against disposable `flowforge_test` across all 8 suites (`80` live tests per run) with zero residual fixture rows after teardown.
+- **Known Limitations**:
+  - `ApprovalRequest` creation is worker-initiated (`TrustedExecutionRuntimeContext`) with no `requestedByUserId` column, so requester-vs-approver separation is not represented on `ApprovalRequest`.
+  - Expiration is enforced at decision time (`expiresAt <= NOW()`); automatic background expiration (`ApprovalStatus.EXPIRED` transitions) and automatic workflow suspension/resumption (`WAITING_FOR_APPROVAL`, `CANCELLED`, BullMQ dispatch, DAG execution) remain deferred to Phase 3.
+
+---
+
 ## 4. Upcoming Work
 
-### Phase 2C — Database & Persistence (`packages/database`)
+### Phase 3 — Durable Execution Runtime, Queue Dispatch & AI Node Workers
 
-- **Milestone 2C-C4C**: ApprovalRequest Repositories & Approval Decision Persistence.
+- BullMQ/Redis queue relay, `WAITING_FOR_APPROVAL` pause/resume runtime transitions, scheduled approval timeout handling, and worker DAG execution engine.
 
 ---
 

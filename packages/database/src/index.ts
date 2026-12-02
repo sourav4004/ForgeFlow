@@ -222,12 +222,14 @@ export {
   EXECUTION_EVENT_PAYLOAD_VERSION,
   buildExecutionLifecycleEventPayload,
   buildNodeAttemptEventPayload,
+  buildApprovalEventPayload,
   appendExecutionEventTx,
   ExecutionEventRepository,
   type AnyExecutionEventType,
   type ExecutionEventListOptions,
   type BuildExecutionLifecycleEventPayloadInput,
   type BuildNodeAttemptEventPayloadInput,
+  type BuildApprovalEventPayloadInput,
   type AppendExecutionEventInput,
 } from './execution/execution-events.js';
 
@@ -277,3 +279,47 @@ export {
 } from './execution/node-execution-validation.js';
 
 export { NodeExecutionRepository } from './execution/node-execution.repository.js';
+
+export {
+  APPROVAL_EVENT_TYPES,
+  MAX_APPROVAL_PROMPT_LENGTH,
+  MAX_APPROVAL_REASON_LENGTH,
+  MAX_APPROVAL_ACTION_METADATA_DEPTH,
+  MAX_APPROVAL_ACTION_METADATA_BYTES,
+  type ApprovalEventType,
+  type CreateApprovalRequestInput,
+  type DecideApprovalRequestInput,
+  type ApprovalRequestSummary,
+  type ApprovalRequestDetail,
+  type CreateApprovalRequestOutcomeStatus,
+  type CreateApprovalRequestResult,
+  type ApprovalDecisionResult,
+  type ApprovalRequestListOptions,
+} from './approval/approval-types.js';
+
+export {
+  ApprovalConflictError,
+  TERMINAL_APPROVAL_STATUSES,
+  DEFERRED_APPROVAL_STATUSES,
+  PERMITTED_APPROVAL_TRANSITIONS,
+  isTerminalApprovalStatus,
+  canTransitionApprovalStatus,
+  assertValidApprovalTransition,
+  assertApprovalNotExpired,
+  getApprovalDecisionEventType,
+  type ApprovalConflictReason,
+  type ApprovalConflictDetails,
+} from './approval/approval-transition-policy.js';
+
+export {
+  sanitizeApprovalText,
+  validateApprovalPrompt,
+  derivePublishedApprovalPrompt,
+  validateApprovalExpiresInMinutes,
+  validateApprovalStatusFilter,
+  parseAndValidateApprovalMetadata,
+  parseAndValidateApprovalDecisionPayload,
+  type ParsedApprovalDecisionPayload,
+} from './approval/approval-validation.js';
+
+export { ApprovalRepository } from './approval/approval.repository.js';

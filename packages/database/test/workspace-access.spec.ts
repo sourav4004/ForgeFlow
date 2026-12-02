@@ -28,6 +28,7 @@ describe('@flowforge/database - Workspace Access Policy & Authorization Matrix',
         'workflow:list',
         'workflow:read',
         'execution:read',
+        'approval:read',
       ];
 
       for (const perm of readPermissions) {
@@ -38,12 +39,13 @@ describe('@flowforge/database - Workspace Access Policy & Authorization Matrix',
       }
     });
 
-    it('allows OWNER and ADMIN to create, update, and publish workflows, while denying MEMBER', () => {
+    it('allows OWNER and ADMIN to create, update, publish, start executions, and decide approvals, while denying MEMBER', () => {
       const writePermissions: ActiveWorkspacePermission[] = [
         'workflow:draft:create',
         'workflow:draft:update',
         'workflow:publish',
         'execution:start',
+        'approval:decide',
       ];
 
       for (const perm of writePermissions) {

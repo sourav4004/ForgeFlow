@@ -1,9 +1,11 @@
 import {
   Prisma,
+  type ApprovalStatus,
   type ExecutionStatus,
   type NodeExecutionStatus,
   type PrismaClient,
 } from '../client.js';
+import { type ApprovalEventType } from '../approval/approval-types.js';
 import {
   assertValidResourceId,
   assertValidWorkspaceScopedActorContext,
@@ -31,7 +33,8 @@ import { validatePublishedNodeId } from './node-execution-validation.js';
 
 export const EXECUTION_EVENT_PAYLOAD_VERSION = 1 as const;
 
-export type AnyExecutionEventType = ExecutionLifecycleEventType | NodeExecutionEventType;
+export type AnyExecutionEventType =
+  ExecutionLifecycleEventType | NodeExecutionEventType | ApprovalEventType;
 
 const EXECUTION_EVENT_SELECT = {
   id: true,
@@ -66,6 +69,20 @@ export interface BuildNodeAttemptEventPayloadInput {
   readonly hasInput?: boolean;
   readonly hasOutput?: boolean;
   readonly error?: SanitizedExecutionFailureSummary;
+}
+
+export interface BuildApprovalEventPayloadInput {
+  readonly approvalRequestId: string;
+  readonly nodeId: string;
+  readonly nodeExecutionId: string;
+  readonly nodeAttempt: number;
+  readonly fromStatus: ApprovalStatus | null;
+  readonly toStatus: ApprovalStatus;
+  readonly workerId?: string;
+  readonly actorUserId?: string;
+  readonly assignedToUserId?: string | null;
+  readonly hasDecisionPayload?: boolean;
+  readonly reasonSummary?: string;
 }
 
 export interface AppendExecutionEventInput {
@@ -103,6 +120,30 @@ export function buildNodeAttemptEventPayload(
     ...(input.hasInput !== undefined ? { hasInput: input.hasInput } : {}),
     ...(input.hasOutput !== undefined ? { hasOutput: input.hasOutput } : {}),
     ...(input.error !== undefined ? { error: input.error } : {}),
+  } as unknown as Prisma.InputJsonObject;
+}
+
+/**
+ * Builds a minimal versioned ExecutionEvent payload for ApprovalRequest lifecycle audit records.
+ */
+export function buildApprovalEventPayload(
+  input: BuildApprovalEventPayloadInput,
+): Prisma.InputJsonObject {
+  return {
+    schemaVersion: EXECUTION_EVENT_PAYLOAD_VERSION,
+    approvalRequestId: input.approvalRequestId,
+    nodeId: input.nodeId,
+    nodeExecutionId: input.nodeExecutionId,
+    nodeAttempt: input.nodeAttempt,
+    fromStatus: input.fromStatus,
+    toStatus: input.toStatus,
+    ...(input.workerId !== undefined ? { workerId: input.workerId } : {}),
+    ...(input.actorUserId !== undefined ? { actorUserId: input.actorUserId } : {}),
+    ...(input.assignedToUserId !== undefined ? { assignedToUserId: input.assignedToUserId } : {}),
+    ...(input.hasDecisionPayload !== undefined
+      ? { hasDecisionPayload: input.hasDecisionPayload }
+      : {}),
+    ...(input.reasonSummary !== undefined ? { reasonSummary: input.reasonSummary } : {}),
   } as unknown as Prisma.InputJsonObject;
 }
 

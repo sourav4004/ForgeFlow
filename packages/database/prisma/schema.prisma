@@ -179,6 +179,7 @@ model ApprovalRequest {
   id               String          @id @default(uuid())
   executionId      String
   nodeExecutionId  String
+  nodeAttempt      Int             @default(1)
   status           ApprovalStatus  @default(PENDING)
   prompt           String
   assignedToUserId String?
@@ -193,6 +194,7 @@ model ApprovalRequest {
   assignedTo       User?           @relation("AssignedApprovals", fields: [assignedToUserId], references: [id], onDelete: SetNull)
   actionedBy       User?           @relation("ActionedApprovals", fields: [actionedByUserId], references: [id], onDelete: SetNull)
 
+  @@unique([nodeExecutionId, nodeAttempt])
   @@index([executionId])
   @@index([nodeExecutionId])
   @@index([status])

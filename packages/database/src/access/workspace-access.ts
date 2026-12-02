@@ -11,7 +11,9 @@ export type ActiveWorkspacePermission =
   | 'workflow:draft:update'
   | 'workflow:publish'
   | 'execution:read'
-  | 'execution:start';
+  | 'execution:start'
+  | 'approval:read'
+  | 'approval:decide';
 
 export type DeferredWorkspacePermission = 'workspace:members:manage' | 'workflow:delete';
 
@@ -67,6 +69,8 @@ export const WORKSPACE_PERMISSION_MATRIX: Readonly<
   'workflow:publish': Object.freeze([WorkspaceRole.OWNER, WorkspaceRole.ADMIN]),
   'execution:read': Object.freeze([WorkspaceRole.OWNER, WorkspaceRole.ADMIN, WorkspaceRole.MEMBER]),
   'execution:start': Object.freeze([WorkspaceRole.OWNER, WorkspaceRole.ADMIN]),
+  'approval:read': Object.freeze([WorkspaceRole.OWNER, WorkspaceRole.ADMIN, WorkspaceRole.MEMBER]),
+  'approval:decide': Object.freeze([WorkspaceRole.OWNER, WorkspaceRole.ADMIN]),
   'workspace:members:manage': Object.freeze([]),
   'workflow:delete': Object.freeze([]),
 });
