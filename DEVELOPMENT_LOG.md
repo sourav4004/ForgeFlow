@@ -1113,11 +1113,49 @@ To maintain technical integrity and prevent false assumptions, verification evid
 
 ---
 
+### Milestone 2C-C3B — Reliable Transactional Outbox Claiming, Delivery State Persistence, Leases, Retries and Crash Recovery
+
+- **Date**: 2026-12-01
+- **Status**: `COMPLETED`
+- **Scope**: Implement additive outbox lease schema/migration and PostgreSQL-backed `OutboxDeliveryRepository` supporting atomic `FOR UPDATE SKIP LOCKED` claiming, regenerating fencing tokens, database-clock lease expiration, stale-worker rejection, bounded exponential retry backoff, terminal exhaustion, expired-lease crash recovery, and C3A idempotency preservation without adding Redis/BullMQ/worker execution.
+- **Files Created**:
+  - `packages/database/prisma/migrations/20261201160707_add_outbox_lease_fields/migration.sql`
+  - `packages/database/src/outbox/outbox-lease-types.ts`
+  - `packages/database/src/outbox/outbox-retry-policy.ts`
+  - `packages/database/src/outbox/outbox-claiming.ts`
+  - `packages/database/src/outbox/outbox-delivery.ts`
+  - `packages/database/test/outbox-delivery.spec.ts`
+  - `packages/database/test/integration/outbox-delivery-lifecycle.spec.ts`
+- **Files Modified**:
+  - `packages/database/prisma/schema.prisma` (added nullable `leaseOwner`, `leaseToken`, `leaseExpiresAt` and `@@index([status, leaseExpiresAt])` on `OutboxEvent`)
+  - `packages/database/src/index.ts` (exported `OutboxDeliveryRepository`, lease/retry policy helpers, error classes, and types)
+  - `packages/database/vitest.integration.config.ts` (set `fileParallelism: false` to serialize integration test files sharing disposable `flowforge_test`)
+  - `docs/adr/0004-at-least-once-processing-and-reliability.md`
+  - `README.md`
+  - `ARCHITECTURE.md`
+  - `DEVELOPMENT_PLAN.md`
+  - `DEVELOPMENT_LOG.md`
+  - `CHANGELOG.md`
+- **Deliverables**:
+  - Additive Migration (`20261201160707_add_outbox_lease_fields`): Preserved `20261110151711_init`, all existing `OutboxEvent` rows, and `OutboxEvent_idempotencyKey_key`, adding `leaseOwner`, `leaseToken`, `leaseExpiresAt`, and `OutboxEvent_status_leaseExpiresAt_idx`.
+  - Atomic Row-Level Claiming (`outbox-claiming.ts`): Uses parameterized PostgreSQL `FOR UPDATE SKIP LOCKED` to finalize expired exhausted `PROCESSING` rows to `FAILED`, then claim due `PENDING` rows plus recoverable expired `PROCESSING` rows (`retryCount + 1 < maxAttempts`) in deterministic `COALESCE(nextRetryAt, createdAt) ASC, createdAt ASC, id ASC` order, issuing per-row UUID fencing tokens (`gen_random_uuid()::text`), DB-clock `leaseExpiresAt`, and incrementing `retryCount` upon expired-lease crash recovery.
+  - Stale-Worker Fencing & Acknowledgment (`outbox-delivery.ts`): Final SQL `UPDATE ... RETURNING` mutations require exact `id`, `status = 'PROCESSING'`, `leaseOwner`, `leaseToken`, and `leaseExpiresAt > NOW()`, raising sanitized `OutboxLeaseConflictError` (`ALREADY_TERMINAL`, `NOT_CLAIMED`, `LEASE_MISMATCH`, `LEASE_EXPIRED`) or `ResourceNotFoundError`. Acknowledgment sets `PROCESSED` without changing `retryCount`, `payload`, `Execution.status`, or `idempotencyKey`.
+  - Overflow-Safe Retry Policy & Sanitization (`outbox-retry-policy.ts`, `outbox-lease-types.ts`): Computes bounded exponential backoff (`computeOutboxRetryDecision`), strips stack traces/credentials/URIs/SQL fragments from `lastError`, transitions exhaustion or non-retryable errors to `FAILED`, and protects worker trust boundaries.
+- **Verification**: `[AGENT-LOCAL]`
+  - Offline unit tests (`100` in `@flowforge/database`, `934` across monorepo), `pnpm install --frozen-lockfile`, ESLint, Prettier, TypeScript builds, and Node ESM smoke import verified passing.
+  - Live PostgreSQL 17 integration suite (`pnpm --filter @flowforge/database test:integration`) passed twice consecutively against disposable `flowforge_test` across all 5 suites (`60` live tests total per run) with zero residual fixture rows after teardown.
+- **Known Limitations**:
+  - `SKIP LOCKED` prioritizes non-blocking concurrency across multiple relay workers over strict global FIFO ordering under high contention.
+  - A relay crash after publishing externally but before committing `markOutboxDeliverySucceeded` leads to at-least-once duplicate delivery; downstream consumers must deduplicate using stable event identity.
+  - Retaining `OutboxEvent` rows remains required while the C3A `idempotencyKey` deduplication window is active; archival/compaction, BullMQ/Redis publishing, and `NodeExecution`/`ExecutionEvent`/`ApprovalRequest` repositories remain deferred to `2C-C3C` and `Phase 3`.
+
+---
+
 ## 4. Upcoming Work
 
 ### Phase 2C — Database & Persistence (`packages/database`)
 
-- **Milestone 2C-C3B**: Transactional Outbox Polling (`SKIP LOCKED`), Delivery Transitions, Checkpoints & Approval Repositories.
+- **Milestone 2C-C3C**: NodeExecution Checkpoints, ExecutionEvent Audit Trail & ApprovalRequest Repositories.
 
 ---
 

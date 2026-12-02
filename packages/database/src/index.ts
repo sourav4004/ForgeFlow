@@ -101,6 +101,55 @@ export {
 } from './outbox/transactional-outbox.js';
 
 export {
+  MIN_CLAIM_BATCH_SIZE,
+  DEFAULT_CLAIM_BATCH_SIZE,
+  MAX_CLAIM_BATCH_SIZE,
+  MIN_LEASE_DURATION_MS,
+  DEFAULT_LEASE_DURATION_MS,
+  MAX_LEASE_DURATION_MS,
+  MAX_LEASE_OWNER_LENGTH,
+  LEASE_OWNER_PATTERN,
+  UUID_TOKEN_PATTERN,
+  MAX_OUTBOX_ERROR_LENGTH,
+  DEFAULT_OUTBOX_ERROR_SUMMARY,
+  OutboxLeaseConflictError,
+  validateClaimBatchSize,
+  validateLeaseDurationMs,
+  validateLeaseOwner,
+  validateLeaseToken,
+  sanitizeOutboxErrorMessage,
+  type OutboxLeaseConflictReason,
+  type OutboxRetryPolicyOptions,
+  type ClaimDueOutboxEventsInput,
+  type OutboxDeliveryRecord,
+  type ClaimedOutboxEvent,
+  type ClaimDueOutboxEventsResult,
+  type MarkOutboxDeliverySucceededInput,
+  type MarkOutboxDeliveryFailedInput,
+  type MarkOutboxDeliveryFailedResult,
+} from './outbox/outbox-lease-types.js';
+
+export {
+  DEFAULT_OUTBOX_MAX_ATTEMPTS,
+  MIN_OUTBOX_MAX_ATTEMPTS,
+  MAX_OUTBOX_MAX_ATTEMPTS,
+  DEFAULT_OUTBOX_BASE_DELAY_MS,
+  MIN_OUTBOX_BASE_DELAY_MS,
+  DEFAULT_OUTBOX_MAX_DELAY_MS,
+  MAX_OUTBOX_CONFIGURED_DELAY_MS,
+  MAX_OUTBOX_BACKOFF_EXPONENT,
+  MAX_OUTBOX_JITTER_RATIO,
+  validateMaxAttempts,
+  normalizeOutboxRetryPolicy,
+  computeRetryDelayMs,
+  computeOutboxRetryDecision,
+  type NormalizedOutboxRetryPolicy,
+  type OutboxRetryDecision,
+} from './outbox/outbox-retry-policy.js';
+
+export { OutboxDeliveryRepository } from './outbox/outbox-delivery.js';
+
+export {
   SUPPORTED_EXECUTION_TRIGGER_TYPES,
   type SupportedExecutionTriggerType,
   type CreateExecutionRequestInput,

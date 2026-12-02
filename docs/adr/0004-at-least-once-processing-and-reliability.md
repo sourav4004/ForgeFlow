@@ -75,7 +75,11 @@ We have adopted an **At-Least-Once Queue Processing Model** coupled with **Idemp
 ## Implementation Status
 
 - **Architecture Approved**: Reliability semantics, retry policies, and outbox patterns are formalized in `PRD.md` and `ARCHITECTURE.md`.
-- **Implementation Planned**: BullMQ queue worker, PostgreSQL checkpointing, and outbox publisher will be implemented in Phase 2 (`packages/database` and `apps/worker`).
+- **Phase 2C-C3A / 2C-C3B Outbox Persistence & Leasing Implemented (`@flowforge/database`)**:
+  - Atomic `Execution` + `OutboxEvent` (`EXECUTION_REQUESTED`) persistence implemented in `ExecutionRepository` with mandatory workspace-namespaced `idempotencyKey`.
+  - Additive schema migration `20261201160707_add_outbox_lease_fields` adds `leaseOwner`, `leaseToken`, `leaseExpiresAt`, and `OutboxEvent_status_leaseExpiresAt_idx`.
+  - `OutboxDeliveryRepository` implements `FOR UPDATE SKIP LOCKED` bounded claiming, database-clock leases, regenerating per-claim UUID fencing tokens, stale-worker rejection (`OutboxLeaseConflictError`), bounded exponential retry backoff, max-attempt exhaustion (`FAILED`), crash recovery of expired `PROCESSING` leases, and full preservation of `OutboxEvent.idempotencyKey` and `payload` (without broker publishing or retention compaction yet).
+- **Remaining Planned**: `NodeExecution`, `ExecutionEvent`, and `ApprovalRequest` persistence (`2C-C3C`) plus BullMQ queue relay and worker runtime execution (`Phase 3`).
 
 ## Related Documents
 

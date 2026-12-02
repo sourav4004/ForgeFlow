@@ -209,11 +209,15 @@ model OutboxEvent {
   retryCount     Int          @default(0)
   lastError      String?
   nextRetryAt    DateTime?
+  leaseOwner     String?
+  leaseToken     String?
+  leaseExpiresAt DateTime?
   idempotencyKey String?      @unique
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
   @@index([status, nextRetryAt])
+  @@index([status, leaseExpiresAt])
   @@index([aggregateType, aggregateId])
 }
 
