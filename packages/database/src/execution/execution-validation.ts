@@ -102,20 +102,28 @@ export function validateExecutionStatusFilter(status: unknown): ExecutionStatus 
   ]);
 }
 
+export interface BoundedJsonValidationOptions {
+  readonly fieldName: string;
+  readonly maxDepth: number;
+  readonly maxBytes: number;
+}
+
 /**
- * Parses and bounds execution input JSON while preserving omitted (DbNull) vs explicit null (JsonNull).
+ * Parses and bounds an optional JSON payload while preserving omitted (DbNull) vs explicit null (JsonNull).
  */
-export function parseAndValidateExecutionJsonInput(
-  request: Pick<CreateExecutionRequestInput, 'input'>,
+export function parseBoundedOptionalJsonValue(
+  hasProperty: boolean,
+  rawValue: unknown,
+  options: BoundedJsonValidationOptions,
 ): ParsedExecutionJsonInput {
-  if (!('input' in request) || request.input === undefined) {
+  if (!hasProperty || rawValue === undefined) {
     return {
       persistenceValue: Prisma.DbNull,
       canonicalDescriptor: { present: false },
     };
   }
 
-  if (request.input === null) {
+  if (rawValue === null) {
     return {
       persistenceValue: Prisma.JsonNull,
       canonicalDescriptor: { present: true, canonicalJson: 'null' },
@@ -123,23 +131,43 @@ export function parseAndValidateExecutionJsonInput(
   }
 
   const seen = new Set<object>();
-  const cloned = validateAndCloneStrictJson(request.input, 0, seen, ['input']);
+  const cloned = validateAndCloneStrictJson(rawValue, 0, seen, [options.fieldName], options);
   const canonicalJson = serializeCanonicalJson(cloned);
   const byteLength = Buffer.byteLength(canonicalJson, 'utf8');
 
-  if (byteLength > MAX_EXECUTION_INPUT_BYTES) {
-    throw new ValidationFailedError('Execution input exceeds maximum serialized byte size.', [
-      {
-        path: ['input'],
-        message: `Execution input serialized UTF-8 payload must not exceed ${MAX_EXECUTION_INPUT_BYTES} bytes.`,
-      },
-    ]);
+  if (byteLength > options.maxBytes) {
+    throw new ValidationFailedError(
+      `Execution ${options.fieldName} exceeds maximum serialized byte size.`,
+      [
+        {
+          path: [options.fieldName],
+          message: `Execution ${options.fieldName} serialized UTF-8 payload must not exceed ${options.maxBytes} bytes.`,
+        },
+      ],
+    );
   }
 
   return {
     persistenceValue: cloned as Prisma.InputJsonValue,
     canonicalDescriptor: { present: true, canonicalJson },
   };
+}
+
+/**
+ * Parses and bounds execution input JSON while preserving omitted (DbNull) vs explicit null (JsonNull).
+ */
+export function parseAndValidateExecutionJsonInput(
+  request: Pick<CreateExecutionRequestInput, 'input'>,
+): ParsedExecutionJsonInput {
+  return parseBoundedOptionalJsonValue(
+    'input' in request && request.input !== undefined,
+    request.input,
+    {
+      fieldName: 'input',
+      maxDepth: MAX_EXECUTION_INPUT_DEPTH,
+      maxBytes: MAX_EXECUTION_INPUT_BYTES,
+    },
+  );
 }
 
 /**
@@ -165,14 +193,18 @@ function validateAndCloneStrictJson(
   depth: number,
   seen: Set<object>,
   path: readonly (string | number)[],
+  options: BoundedJsonValidationOptions,
 ): Prisma.InputJsonValue | null {
-  if (depth > MAX_EXECUTION_INPUT_DEPTH) {
-    throw new ValidationFailedError('Execution input exceeds maximum nesting depth.', [
-      {
-        path,
-        message: `Execution input nesting depth must not exceed ${MAX_EXECUTION_INPUT_DEPTH}.`,
-      },
-    ]);
+  if (depth > options.maxDepth) {
+    throw new ValidationFailedError(
+      `Execution ${options.fieldName} exceeds maximum nesting depth.`,
+      [
+        {
+          path,
+          message: `Execution ${options.fieldName} nesting depth must not exceed ${options.maxDepth}.`,
+        },
+      ],
+    );
   }
 
   if (value === null || typeof value === 'boolean' || typeof value === 'string') {
@@ -181,32 +213,38 @@ function validateAndCloneStrictJson(
 
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) {
-      throw new ValidationFailedError('Execution input contains a non-finite number.', [
-        {
-          path,
-          message: 'Execution input numbers must be finite JSON numbers.',
-        },
-      ]);
+      throw new ValidationFailedError(
+        `Execution ${options.fieldName} contains a non-finite number.`,
+        [
+          {
+            path,
+            message: `Execution ${options.fieldName} numbers must be finite JSON numbers.`,
+          },
+        ],
+      );
     }
     return Object.is(value, -0) ? 0 : value;
   }
 
   if (typeof value !== 'object') {
-    throw new ValidationFailedError('Execution input contains non-JSON data.', [
+    throw new ValidationFailedError(`Execution ${options.fieldName} contains non-JSON data.`, [
       {
         path,
-        message: `Unsupported value of type "${typeof value}" in JSON execution input.`,
+        message: `Unsupported value of type "${typeof value}" in JSON execution ${options.fieldName}.`,
       },
     ]);
   }
 
   if (seen.has(value)) {
-    throw new ValidationFailedError('Execution input contains a circular reference.', [
-      {
-        path,
-        message: 'Execution input must not contain circular object references.',
-      },
-    ]);
+    throw new ValidationFailedError(
+      `Execution ${options.fieldName} contains a circular reference.`,
+      [
+        {
+          path,
+          message: `Execution ${options.fieldName} must not contain circular object references.`,
+        },
+      ],
+    );
   }
 
   seen.add(value);
@@ -216,45 +254,56 @@ function validateAndCloneStrictJson(
       for (let index = 0; index < value.length; index += 1) {
         if (!(index in value) || value[index] === undefined) {
           throw new ValidationFailedError(
-            'Execution input array contains undefined or sparse holes.',
+            `Execution ${options.fieldName} array contains undefined or sparse holes.`,
             [
               {
                 path: [...path, index],
-                message: 'Execution input arrays must contain valid JSON values at every index.',
+                message: `Execution ${options.fieldName} arrays must contain valid JSON values at every index.`,
               },
             ],
           );
         }
-        result.push(validateAndCloneStrictJson(value[index], depth + 1, seen, [...path, index]));
+        result.push(
+          validateAndCloneStrictJson(value[index], depth + 1, seen, [...path, index], options),
+        );
       }
       return result as Prisma.InputJsonArray;
     }
 
     const prototype = Object.getPrototypeOf(value);
     if (prototype !== Object.prototype && prototype !== null) {
-      throw new ValidationFailedError('Execution input contains an unsupported object instance.', [
-        {
-          path,
-          message: 'Execution input objects must be plain JSON objects.',
-        },
-      ]);
+      throw new ValidationFailedError(
+        `Execution ${options.fieldName} contains an unsupported object instance.`,
+        [
+          {
+            path,
+            message: `Execution ${options.fieldName} objects must be plain JSON objects.`,
+          },
+        ],
+      );
     }
 
     const cloned: Record<string, Prisma.InputJsonValue | null> = {};
     for (const [key, entryValue] of Object.entries(value)) {
       if (entryValue === undefined) {
-        throw new ValidationFailedError('Execution input contains an undefined property value.', [
-          {
-            path: [...path, key],
-            message: 'Execution input object properties must not be undefined.',
-          },
-        ]);
+        throw new ValidationFailedError(
+          `Execution ${options.fieldName} contains an undefined property value.`,
+          [
+            {
+              path: [...path, key],
+              message: `Execution ${options.fieldName} object properties must not be undefined.`,
+            },
+          ],
+        );
       }
 
-      const validatedEntry = validateAndCloneStrictJson(entryValue, depth + 1, seen, [
-        ...path,
-        key,
-      ]);
+      const validatedEntry = validateAndCloneStrictJson(
+        entryValue,
+        depth + 1,
+        seen,
+        [...path, key],
+        options,
+      );
       Object.defineProperty(cloned, key, {
         value: validatedEntry,
         enumerable: true,

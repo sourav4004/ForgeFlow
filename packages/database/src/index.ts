@@ -168,11 +168,63 @@ export {
   validateExecutionTriggerType,
   validateIdempotencyKey,
   deriveNamespacedOutboxIdempotencyKey,
+  parseBoundedOptionalJsonValue,
   parseAndValidateExecutionJsonInput,
   computeExecutionRequestFingerprint,
+  type BoundedJsonValidationOptions,
   type ExecutionInputCanonicalDescriptor,
   type ParsedExecutionJsonInput,
   type ExecutionRequestFingerprintInput,
 } from './execution/execution-validation.js';
 
 export { ExecutionRepository } from './execution/execution.repository.js';
+
+export {
+  MAX_WORKER_ID_LENGTH,
+  WORKER_ID_PATTERN,
+  MAX_EXECUTION_OUTPUT_DEPTH,
+  MAX_EXECUTION_OUTPUT_BYTES,
+  MAX_EXECUTION_ERROR_CODE_LENGTH,
+  EXECUTION_ERROR_CODE_PATTERN,
+  DEFAULT_EXECUTION_ERROR_CODE,
+  DEFAULT_EXECUTION_ERROR_MESSAGE,
+  MAX_EXECUTION_ERROR_DETAILS_DEPTH,
+  MAX_EXECUTION_ERROR_DETAILS_BYTES,
+  EXECUTION_LIFECYCLE_EVENT_TYPES,
+  validateExecutionRuntimeContext,
+  parseAndValidateExecutionOutput,
+  parseAndSanitizeExecutionError,
+  type ExecutionLifecycleEventType,
+  type TrustedExecutionRuntimeContext,
+  type StartExecutionInput,
+  type CompleteExecutionInput,
+  type ExecutionFailureInput,
+  type FailExecutionInput,
+  type ExecutionEventRecord,
+  type ExecutionTransitionResult,
+  type SanitizedExecutionFailureSummary,
+  type ParsedExecutionFailure,
+} from './execution/execution-lifecycle-types.js';
+
+export {
+  ExecutionTransitionConflictError,
+  TERMINAL_EXECUTION_STATUSES,
+  DEFERRED_EXECUTION_STATUSES,
+  PERMITTED_EXECUTION_TRANSITIONS,
+  isTerminalExecutionStatus,
+  canTransitionExecutionStatus,
+  assertValidExecutionTransition,
+  getExecutionLifecycleEventType,
+  type ExecutionTransitionConflictReason,
+} from './execution/execution-transition-policy.js';
+
+export {
+  EXECUTION_EVENT_PAYLOAD_VERSION,
+  buildExecutionLifecycleEventPayload,
+  appendExecutionEventTx,
+  ExecutionEventRepository,
+  type BuildExecutionLifecycleEventPayloadInput,
+  type AppendExecutionEventInput,
+} from './execution/execution-events.js';
+
+export { ExecutionLifecycleRepository } from './execution/execution-lifecycle.js';

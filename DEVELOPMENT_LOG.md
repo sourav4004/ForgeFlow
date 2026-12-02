@@ -1147,7 +1147,40 @@ To maintain technical integrity and prevent false assumptions, verification evid
 - **Known Limitations**:
   - `SKIP LOCKED` prioritizes non-blocking concurrency across multiple relay workers over strict global FIFO ordering under high contention.
   - A relay crash after publishing externally but before committing `markOutboxDeliverySucceeded` leads to at-least-once duplicate delivery; downstream consumers must deduplicate using stable event identity.
-  - Retaining `OutboxEvent` rows remains required while the C3A `idempotencyKey` deduplication window is active; archival/compaction, BullMQ/Redis publishing, and `NodeExecution`/`ExecutionEvent`/`ApprovalRequest` repositories remain deferred to `2C-C3C` and `Phase 3`.
+  - Retaining `OutboxEvent` rows remains required while the C3A `idempotencyKey` deduplication window is active; archival/compaction, BullMQ/Redis publishing, and `NodeExecution`/`ExecutionEvent`/`ApprovalRequest` repositories remain deferred to `2C-C4A` / `2C-C4B` and `Phase 3`.
+
+---
+
+### Milestone 2C-C4A — Execution Lifecycle Persistence and Durable Execution Event History
+
+- **Date**: 2026-12-02
+- **Status**: `COMPLETED`
+- **Scope**: Implement internal execution lifecycle persistence (`PENDING -> RUNNING -> COMPLETED | FAILED`) atomically paired with monotonically sequenced `ExecutionEvent` audit records and tenant-safe event history reads without modifying schema migrations or implementing DAG execution runtime, `NodeExecution` checkpoints, `ApprovalRequest` flows, or worker crash recovery.
+- **Files Created**:
+  - `packages/database/src/execution/execution-lifecycle-types.ts`
+  - `packages/database/src/execution/execution-transition-policy.ts`
+  - `packages/database/src/execution/execution-events.ts`
+  - `packages/database/src/execution/execution-lifecycle.ts`
+  - `packages/database/test/execution-lifecycle.spec.ts`
+  - `packages/database/test/integration/execution-lifecycle-history.spec.ts`
+- **Files Modified**:
+  - `packages/database/src/execution/execution-validation.ts` (extracted shared `parseBoundedOptionalJsonValue` helper preserving C3A behavior)
+  - `packages/database/src/index.ts` (exported `ExecutionLifecycleRepository`, `ExecutionEventRepository`, transition policy helpers, error classes, and types)
+  - `README.md`
+  - `ARCHITECTURE.md`
+  - `DEVELOPMENT_PLAN.md`
+  - `DEVELOPMENT_LOG.md`
+  - `CHANGELOG.md`
+- **Deliverables**:
+  - Transition Policy (`execution-transition-policy.ts`): Enforces `PENDING -> RUNNING`, `RUNNING -> COMPLETED`, `RUNNING -> FAILED`, failing closed on direct `PENDING -> COMPLETED`, duplicate `startExecution`, terminal overwrites, and deferred states (`PAUSED`, `WAITING_FOR_APPROVAL`, `CANCELLED`) with `ExecutionTransitionConflictError`.
+  - Atomic Lifecycle Repository (`execution-lifecycle.ts`): Locks parent `Execution` via `SELECT ... NOW() AS "dbNow" ... FOR UPDATE`, updates status/timestamps while keeping `workspaceId`, `workflowId`, `workflowVersionId`, `input`, and `OutboxEvent` intact, handles `output` (`DbNull` vs `JsonNull` vs validated JSON), sanitizes `error`, and appends `ExecutionEvent` (`EXECUTION_STARTED`, `EXECUTION_COMPLETED`, `EXECUTION_FAILED`) atomically.
+  - Sequence & Tenant History (`execution-events.ts`): Allocates monotonic per-execution `sequence` (`COALESCE(MAX("sequence"), 0) + 1`) under the parent row lock protected by `@@unique([executionId, sequence])`, and provides tenant-scoped `listExecutionEvents` and `getExecutionEvent` enforcing `execution:read`, bounded `sequence ASC, id ASC` pagination, and cross-tenant/cross-execution rejection.
+- **Verification**: `[AGENT-LOCAL]`
+  - Offline unit tests (`110` in `@flowforge/database`, `944` across monorepo), `pnpm install --frozen-lockfile`, ESLint, Prettier, TypeScript builds, and Node ESM smoke import verified passing.
+  - Live PostgreSQL 17 integration suite (`pnpm --filter @flowforge/database test:integration`) passed twice consecutively against disposable `flowforge_test` across all 6 suites (`67` live tests total per run) with zero residual fixture rows after teardown.
+- **Known Limitations**:
+  - Uses internal trusted worker identity (`TrustedExecutionRuntimeContext`) without distributed `RUNNING` execution lease fencing, heartbeats, or abandoned `RUNNING` execution crash recovery.
+  - `NodeExecution` checkpoints, `ApprovalRequest` persistence, and workflow DAG execution runtime remain deferred to `2C-C4B` and `Phase 3`.
 
 ---
 
@@ -1155,7 +1188,7 @@ To maintain technical integrity and prevent false assumptions, verification evid
 
 ### Phase 2C — Database & Persistence (`packages/database`)
 
-- **Milestone 2C-C3C**: NodeExecution Checkpoints, ExecutionEvent Audit Trail & ApprovalRequest Repositories.
+- **Milestone 2C-C4B**: NodeExecution Checkpoints & ApprovalRequest Repositories.
 
 ---
 
