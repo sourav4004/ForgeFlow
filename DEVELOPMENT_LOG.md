@@ -1184,11 +1184,45 @@ To maintain technical integrity and prevent false assumptions, verification evid
 
 ---
 
+### Milestone 2C-C4B — Durable NodeExecution Checkpoints, Attempt Lifecycle and Concurrency-Safe Node History
+
+- **Date**: 2026-12-02
+- **Status**: `COMPLETED`
+- **Scope**: Implement durable single-row `NodeExecution` checkpoints (`@@unique([executionId, nodeId])`), explicit attempt progression (`attempt >= 1`), `expectedAttempt` stale-attempt fencing, published `WorkflowVersion` node identity validation, atomic shared-sequence `ExecutionEvent` node attempt history (`NODE_ATTEMPT_STARTED`, `NODE_ATTEMPT_COMPLETED`, `NODE_ATTEMPT_FAILED`), and tenant-safe checkpoint reads without schema migrations, automatic retry scheduling, worker leases, or DAG execution.
+- **Files Created**:
+  - `packages/database/src/execution/node-execution-types.ts`
+  - `packages/database/src/execution/node-transition-policy.ts`
+  - `packages/database/src/execution/node-execution-validation.ts`
+  - `packages/database/src/execution/node-execution.repository.ts`
+  - `packages/database/test/node-execution.spec.ts`
+  - `packages/database/test/integration/node-execution-checkpoints.spec.ts`
+- **Files Modified**:
+  - `packages/database/src/execution/execution-events.ts` (added `NODE_ATTEMPT_*` event builders and optional `nodeId` filter on `listExecutionEvents`)
+  - `packages/database/src/index.ts` (exported `NodeExecutionRepository`, node transition policy helpers, error classes, validation helpers, and types)
+  - `README.md`
+  - `ARCHITECTURE.md`
+  - `DEVELOPMENT_PLAN.md`
+  - `DEVELOPMENT_LOG.md`
+  - `CHANGELOG.md`
+- **Deliverables**:
+  - Node State Machine (`node-transition-policy.ts`): Supports `(none | PENDING) -> RUNNING` (`attempt = 1`), `RUNNING -> COMPLETED | FAILED` (same attempt), and explicit `FAILED -> RUNNING` (`attempt + 1`), rejecting `STALE_ATTEMPT`, `INVALID_ATTEMPT`, `ALREADY_RUNNING`, `ALREADY_COMPLETED`, `EXECUTION_NOT_RUNNING`, `MAX_ATTEMPTS_EXCEEDED`, and deferred `WAITING_FOR_APPROVAL` / `SKIPPED` / `CANCELLED` states cleanly.
+  - Checkpoint & Sequence Consistency (`node-execution.repository.ts`): Acquires locks strictly in **Execution → NodeExecution → ExecutionEvent** order, verifies parent `Execution.status === RUNNING` and `nodeId` membership inside immutable `WorkflowVersion.definition`, validates bounded JSON `input`/`output` (`DbNull` vs `JsonNull`) and sanitized structured errors, clears prior attempt fields cleanly on retry/completion/failure, and reuses `appendExecutionEventTx`.
+  - Tenant-Safe Reads (`getNodeExecutionCheckpoint`, `listNodeExecutionCheckpoints`): Enforces `execution:read`, bounded deterministic cursor pagination, and non-enumerating cross-tenant / cross-execution guards.
+- **Verification**: `[AGENT-LOCAL]`
+  - Offline unit tests (`118` in `@flowforge/database`, `952` across monorepo), `pnpm install --frozen-lockfile`, ESLint, Prettier, TypeScript builds, and NodeNext ESM smoke import verified passing.
+  - Live PostgreSQL 17 integration suite (`pnpm --filter @flowforge/database test:integration`) passed twice consecutively against disposable `flowforge_test` across all 7 suites (`73` live tests total per run) with zero residual fixture rows after teardown.
+- **Known Limitations**:
+  - `NodeExecution` stores only the active checkpoint row; historical attempts rely on append-only `ExecutionEvent` records.
+  - Attempt-number fencing protects against stale earlier attempts but does not provide distributed exclusive worker ownership leases, heartbeats, crash recovery of stuck `RUNNING` nodes, mid-step resumption, or automatic retry backoff scheduling.
+  - `ApprovalRequest` lifecycle (`2C-C4C`) and DAG execution engine (`Phase 3`) remain deferred.
+
+---
+
 ## 4. Upcoming Work
 
 ### Phase 2C — Database & Persistence (`packages/database`)
 
-- **Milestone 2C-C4B**: NodeExecution Checkpoints & ApprovalRequest Repositories.
+- **Milestone 2C-C4C**: ApprovalRequest Repositories & Approval Decision Persistence.
 
 ---
 

@@ -221,10 +221,59 @@ export {
 export {
   EXECUTION_EVENT_PAYLOAD_VERSION,
   buildExecutionLifecycleEventPayload,
+  buildNodeAttemptEventPayload,
   appendExecutionEventTx,
   ExecutionEventRepository,
+  type AnyExecutionEventType,
+  type ExecutionEventListOptions,
   type BuildExecutionLifecycleEventPayloadInput,
+  type BuildNodeAttemptEventPayloadInput,
   type AppendExecutionEventInput,
 } from './execution/execution-events.js';
 
 export { ExecutionLifecycleRepository } from './execution/execution-lifecycle.js';
+
+export {
+  NODE_EXECUTION_EVENT_TYPES,
+  DEFAULT_MAX_NODE_ATTEMPTS,
+  MIN_MAX_NODE_ATTEMPTS,
+  MAX_CONFIGURED_NODE_ATTEMPTS,
+  MAX_NODE_INPUT_DEPTH,
+  MAX_NODE_INPUT_BYTES,
+  MAX_NODE_OUTPUT_DEPTH,
+  MAX_NODE_OUTPUT_BYTES,
+  type NodeExecutionEventType,
+  type StartNodeAttemptInput,
+  type CompleteNodeAttemptInput,
+  type FailNodeAttemptInput,
+  type BeginNextNodeAttemptInput,
+  type NodeExecutionSummary,
+  type NodeExecutionDetail,
+  type NodeExecutionTransitionResult,
+  type NodeExecutionListOptions,
+} from './execution/node-execution-types.js';
+
+export {
+  NodeExecutionConflictError,
+  TERMINAL_NODE_EXECUTION_STATUSES,
+  DEFERRED_NODE_EXECUTION_STATUSES,
+  PERMITTED_NODE_EXECUTION_TRANSITIONS,
+  isTerminalNodeExecutionStatus,
+  canTransitionNodeExecutionStatus,
+  assertParentExecutionRunning,
+  assertValidNodeAttemptTransition,
+  getNodeExecutionEventType,
+  type NodeExecutionConflictReason,
+  type NodeExecutionConflictDetails,
+} from './execution/node-transition-policy.js';
+
+export {
+  validatePublishedNodeId,
+  validateExpectedAttemptNumber,
+  validateMaxNodeAttempts,
+  validateNodeExecutionStatusFilter,
+  parseAndValidateNodeInput,
+  parseAndValidateNodeOutput,
+} from './execution/node-execution-validation.js';
+
+export { NodeExecutionRepository } from './execution/node-execution.repository.js';

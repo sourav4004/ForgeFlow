@@ -1,4 +1,9 @@
-import { Prisma, type ExecutionStatus, type PrismaClient } from '../client.js';
+import {
+  Prisma,
+  type ExecutionStatus,
+  type NodeExecutionStatus,
+  type PrismaClient,
+} from '../client.js';
 import {
   assertValidResourceId,
   assertValidWorkspaceScopedActorContext,
@@ -21,8 +26,12 @@ import {
   type ExecutionLifecycleEventType,
   type SanitizedExecutionFailureSummary,
 } from './execution-lifecycle-types.js';
+import { type NodeExecutionEventType } from './node-execution-types.js';
+import { validatePublishedNodeId } from './node-execution-validation.js';
 
 export const EXECUTION_EVENT_PAYLOAD_VERSION = 1 as const;
+
+export type AnyExecutionEventType = ExecutionLifecycleEventType | NodeExecutionEventType;
 
 const EXECUTION_EVENT_SELECT = {
   id: true,
@@ -32,6 +41,10 @@ const EXECUTION_EVENT_SELECT = {
   sequence: true,
   createdAt: true,
 } as const;
+
+export interface ExecutionEventListOptions extends PaginationOptions {
+  readonly nodeId?: string;
+}
 
 export interface BuildExecutionLifecycleEventPayloadInput {
   readonly workerId: string;
@@ -43,9 +56,21 @@ export interface BuildExecutionLifecycleEventPayloadInput {
   readonly error?: SanitizedExecutionFailureSummary;
 }
 
+export interface BuildNodeAttemptEventPayloadInput {
+  readonly workerId: string;
+  readonly nodeId: string;
+  readonly nodeType: string;
+  readonly attempt: number;
+  readonly fromStatus: NodeExecutionStatus | null;
+  readonly toStatus: NodeExecutionStatus;
+  readonly hasInput?: boolean;
+  readonly hasOutput?: boolean;
+  readonly error?: SanitizedExecutionFailureSummary;
+}
+
 export interface AppendExecutionEventInput {
   readonly executionId: string;
-  readonly type: ExecutionLifecycleEventType;
+  readonly type: AnyExecutionEventType;
   readonly payload: Prisma.InputJsonObject;
 }
 
@@ -59,6 +84,23 @@ export function buildExecutionLifecycleEventPayload(
     toStatus: input.toStatus,
     workflowId: input.workflowId,
     workflowVersionId: input.workflowVersionId,
+    ...(input.hasOutput !== undefined ? { hasOutput: input.hasOutput } : {}),
+    ...(input.error !== undefined ? { error: input.error } : {}),
+  } as unknown as Prisma.InputJsonObject;
+}
+
+export function buildNodeAttemptEventPayload(
+  input: BuildNodeAttemptEventPayloadInput,
+): Prisma.InputJsonObject {
+  return {
+    schemaVersion: EXECUTION_EVENT_PAYLOAD_VERSION,
+    workerId: input.workerId,
+    nodeId: input.nodeId,
+    nodeType: input.nodeType,
+    attempt: input.attempt,
+    fromStatus: input.fromStatus,
+    toStatus: input.toStatus,
+    ...(input.hasInput !== undefined ? { hasInput: input.hasInput } : {}),
     ...(input.hasOutput !== undefined ? { hasOutput: input.hasOutput } : {}),
     ...(input.error !== undefined ? { error: input.error } : {}),
   } as unknown as Prisma.InputJsonObject;
@@ -116,11 +158,13 @@ export class ExecutionEventRepository {
   public async listExecutionEvents(
     actor: WorkspaceScopedActorContext,
     executionId: string,
-    options?: PaginationOptions,
+    options?: ExecutionEventListOptions,
   ): Promise<PaginatedResult<ExecutionEventRecord>> {
     assertValidWorkspaceScopedActorContext(actor);
     assertValidResourceId(executionId, 'executionId');
     const { limit, cursor } = normalizePaginationOptions(options);
+    const nodeFilter =
+      options?.nodeId !== undefined ? validatePublishedNodeId(options.nodeId) : undefined;
 
     try {
       await requireWorkspaceMembership(
@@ -142,14 +186,26 @@ export class ExecutionEventRepository {
         throw new ResourceNotFoundError('Execution was not found.');
       }
 
+      const where: Prisma.ExecutionEventWhereInput = {
+        executionId,
+        execution: {
+          workspaceId: actor.workspaceId,
+        },
+        ...(nodeFilter !== undefined
+          ? {
+              payload: {
+                path: ['nodeId'],
+                equals: nodeFilter,
+              },
+            }
+          : {}),
+      };
+
       if (cursor !== undefined) {
         const cursorRow = await this.prisma.executionEvent.findFirst({
           where: {
             id: cursor,
-            executionId,
-            execution: {
-              workspaceId: actor.workspaceId,
-            },
+            ...where,
           },
           select: { id: true },
         });
@@ -165,12 +221,7 @@ export class ExecutionEventRepository {
       }
 
       const rows = await this.prisma.executionEvent.findMany({
-        where: {
-          executionId,
-          execution: {
-            workspaceId: actor.workspaceId,
-          },
-        },
+        where,
         orderBy: [{ sequence: 'asc' }, { id: 'asc' }],
         take: limit + 1,
         ...(cursor !== undefined ? { cursor: { id: cursor }, skip: 1 } : {}),
