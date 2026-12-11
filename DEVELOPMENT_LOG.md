@@ -1251,11 +1251,51 @@ To maintain technical integrity and prevent false assumptions, verification evid
 
 ---
 
+### Milestone 3A — First Deterministic Workflow Execution Runtime (`INPUT -> TRANSFORM -> OUTPUT`)
+
+- **Date**: 2026-12-02
+- **Status**: `COMPLETED`
+- **Scope**: Build the first minimal, real, deterministic workflow execution runtime slice under `apps/worker/src/runtime/` (`@flowforge/worker/runtime`) plus a guarded local CLI demo (`apps/worker/src/demo/`) executing published `INPUT -> TRANSFORM -> OUTPUT` workflows against live PostgreSQL via C4A/C4B repositories without implementing BullMQ/Redis dispatch, parallel DAG scheduling, conditional branching, retries, LLM/tool execution, or HTTP APIs.
+- **Files Created**:
+  - `apps/worker/src/runtime/runtime-errors.ts`
+  - `apps/worker/src/runtime/runtime-types.ts`
+  - `apps/worker/src/runtime/linear-graph-planner.ts`
+  - `apps/worker/src/runtime/value-resolver.ts`
+  - `apps/worker/src/runtime/node-executors.ts`
+  - `apps/worker/src/runtime/deterministic-workflow-runner.ts`
+  - `apps/worker/src/runtime/index.ts`
+  - `apps/worker/src/demo/demo-safety.ts`
+  - `apps/worker/src/demo/run-demo.ts`
+  - `apps/worker/src/demo/cleanup-demo.ts`
+  - `apps/worker/vitest.config.ts`
+  - `apps/worker/vitest.integration.config.ts`
+  - `apps/worker/test/runtime-workflow.spec.ts`
+  - `apps/worker/test/demo-safety.spec.ts`
+  - `apps/worker/test/integration/execution-runtime.spec.ts`
+- **Files Modified**:
+  - `apps/worker/package.json` (linked `@flowforge/contracts`, `@flowforge/database`, `@flowforge/workflow-core`, exported `./runtime`, added `demo`, `demo:cleanup`, `test:integration`, and `typecheck:test` inside `test`)
+  - `pnpm-lock.yaml` (updated workspace dependency lockfile)
+  - `.github/workflows/ci.yml` (added `pnpm --filter @flowforge/worker test:integration` after migrations)
+  - `README.md`, `ARCHITECTURE.md`, `DEVELOPMENT_PLAN.md`, `DEVELOPMENT_LOG.md`, `CHANGELOG.md`
+- **Deliverables**:
+  - Graph Planning & Integrity (`linear-graph-planner.ts`): Reuses `WorkflowGraphSchema`, `ConfiguredWorkflowNodeSchema`, and `@flowforge/workflow-core` `validateWorkflowPublishReadiness` + `topologicalNodeIds`, rejecting non-linear, extra-node, branching, and unsupported-node definitions cleanly during preflight before transitioning `Execution` `PENDING -> RUNNING`.
+  - Deterministic Executors & Data Propagation (`node-executors.ts`, `value-resolver.ts`): Implements `InputNodeExecutor` (rejecting `null` or non-object inputs when `fields.length > 0`), declarative `TransformNodeExecutor` (`json_pick`, `json_set`, `template_string`, `math_op`), `OutputNodeExecutor`, and `NodeExecutorRegistry` using safe own-property path traversal, bounded JSON validation, execution-local value maps, and zero `eval` or arbitrary JS execution.
+  - Runner & Atomic Persistence (`deterministic-workflow-runner.ts`): Runs preflight before admission, enforces C4A atomic `PENDING -> RUNNING` duplicate admission control, reads pinned `WorkflowVersion.definition` (never `draftGraph`), persists short-transaction C4B `NodeExecution` checkpoints outside pure compute, finalizes `Execution.status = COMPLETED` with real computed output, and surfaces failure/secondary-persistence errors cleanly.
+  - Guarded Local Demo (`demo-safety.ts`, `run-demo.ts`, `cleanup-demo.ts`): Exposes `pnpm --filter @flowforge/worker demo` and ID-scoped `demo:cleanup` strictly reading `FLOWFORGE_DEMO_DATABASE_URL` targeting `flowforge_dev` on loopback port `5432` (never `DATABASE_URL` or `flowforge_test`), verifying SQL identity prior to running real repositories and `DeterministicWorkflowRunner`. The demo invokes the runner directly after creating `Execution` + `OutboxEvent` and intentionally leaves `OutboxEvent.status = PENDING` (bypassing async outbox delivery, since no broker/relay runs in Phase 3A).
+- **Verification**: `[AGENT-LOCAL]`
+  - Offline unit tests (`14` in `@flowforge/worker`, `973` across monorepo), Prettier, ESLint, Prisma validate/generate, full Turbo builds, and NodeNext ESM smoke imports verified passing.
+  - Guarded demo command (`pnpm --filter @flowforge/worker demo`) and scoped cleanup (`demo:cleanup`) executed cleanly against PostgreSQL 17 `flowforge_dev`.
+  - Live PostgreSQL 17 integration suites passed twice consecutively across both `@flowforge/database` (`80` live tests per run) and `@flowforge/worker` (`4` live E2E/differential/failure/concurrency tests per run; `84` live tests total) with zero residual fixture rows after teardown.
+- **Known Limitations**:
+  - Supports strictly linear `INPUT -> TRANSFORM -> OUTPUT` workflows only; outbox delivery relay, BullMQ/Redis dispatch, branching, joins, parallel scheduling, automatic retries, external side-effect execution, and durable `RUNNING` execution leases/crash recovery remain deferred to Phase 3B+.
+
+---
+
 ## 4. Upcoming Work
 
-### Phase 3 — Durable Execution Runtime, Queue Dispatch & AI Node Workers
+### Phase 3 — Durable Execution Runtime, Queue Dispatch & AI Node Workers (3B+)
 
-- BullMQ/Redis queue relay, `WAITING_FOR_APPROVAL` pause/resume runtime transitions, scheduled approval timeout handling, and worker DAG execution engine.
+- BullMQ/Redis queue consumers & outbox relay, general DAG topological/parallel scheduling, conditional branching, retry policies, worker lease recovery, LLM & MCP tool executors, and `WAITING_FOR_APPROVAL` pause/resume integration.
 
 ---
 

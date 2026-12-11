@@ -266,6 +266,16 @@ importers:
         version: 19.3.0(@types/react@19.3.0)
 
   apps/worker:
+    dependencies:
+      '@flowforge/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@flowforge/database':
+        specifier: workspace:*
+        version: link:../../packages/database
+      '@flowforge/workflow-core':
+        specifier: workspace:*
+        version: link:../../packages/workflow-core
     devDependencies:
       '@types/node':
         specifier: 26.6.6

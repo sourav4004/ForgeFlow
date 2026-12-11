@@ -3,15 +3,33 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/main.d.ts",
+      "import": "./dist/main.js"
+    },
+    "./runtime": {
+      "types": "./dist/runtime/index.d.ts",
+      "import": "./dist/runtime/index.js"
+    }
+  },
   "scripts": {
     "dev": "node --watch src/main.ts",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/main.js",
+    "demo": "pnpm run build && node dist/demo/run-demo.js",
+    "demo:cleanup": "pnpm run build && node dist/demo/cleanup-demo.js",
     "lint": "eslint src test",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "typecheck:test": "tsc --noEmit -p tsconfig.test.json",
-    "test": "pnpm run build && vitest run",
+    "test": "pnpm run build && pnpm run typecheck:test && vitest run",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
     "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@flowforge/contracts": "workspace:*",
+    "@flowforge/database": "workspace:*",
+    "@flowforge/workflow-core": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "26.6.6",

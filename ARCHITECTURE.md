@@ -23,9 +23,9 @@ The FlowForge AI architecture adheres to nine foundational engineering principle
 
 ---
 
-## 2. Current Implemented Architecture (Phase 2C-A Baseline)
+## 2. Current Implemented Architecture (Phase 3A Baseline)
 
-The repository provides the verified Phase 1 Engineering Foundation, Phase 2A Shared Contracts & Node Configurations, Phase 2B Workflow Graph Core & DAG Analysis, and Phase 2C-A PostgreSQL Database Package Foundation & Prisma Domain Schema. No live database migrations, message queues, publishing endpoints, or execution engines have been connected yet.
+The repository implements Phase 1 Engineering Foundation, Phase 2A Shared Contracts & Node Configurations, Phase 2B Workflow Graph Core & DAG Publish-Readiness, Phase 2C PostgreSQL 17 Migrations & Repository Layer (tenant isolation, immutable publishing, transactional outbox & lease recovery, execution/node lifecycle history, approval persistence), and Phase 3A Deterministic Linear Execution Runtime (`INPUT -> TRANSFORM -> OUTPUT`). Distributed BullMQ/Redis queue consumers, branching DAG scheduling, LLM/MCP node execution, and HTTP/SSE controllers remain deferred to Phase 3B+.
 
 ```mermaid
 flowchart LR
@@ -34,25 +34,30 @@ flowchart LR
         subgraph Apps["Applications (apps/)"]
             WEB["@flowforge/web<br/>Next.js 16.4.5<br/>Port 3000<br/>(Static Homepage)"]
             API["@flowforge/api<br/>NestJS 12.3.2<br/>Port 4000<br/>(GET /api/v1/health)"]
-            WORKER["@flowforge/worker<br/>Node.js 26 ESM<br/>(Process Scaffold)"]
+            WORKER["@flowforge/worker<br/>Node.js 26 ESM<br/>(Phase 3A Linear Runtime + Demo CLI)"]
         end
 
         subgraph Packages["Shared Packages (packages/)"]
             CONTRACTS["@flowforge/contracts<br/>Zod 4 Schemas & DTOs<br/>(WorkflowGraph, NodeConfigs)"]
             WORKFLOW_CORE["@flowforge/workflow-core<br/>Pure DAG Engine & Diagnostics<br/>(Publish-Readiness)"]
-            DATABASE["@flowforge/database<br/>Prisma 7 & PostgreSQL Domain Schema<br/>(createPrismaClient)"]
+            DATABASE["@flowforge/database<br/>Prisma 7 & PostgreSQL 17 Repos<br/>(Tenant, Publish, Outbox, Lifecycle, Approval)"]
         end
     end
 
     API -->|workspace:*| CONTRACTS
     WORKFLOW_CORE -->|workspace:*| CONTRACTS
+    DATABASE -->|workspace:*| CONTRACTS
+    DATABASE -->|workspace:*| WORKFLOW_CORE
+    WORKER -->|workspace:*| CONTRACTS
+    WORKER -->|workspace:*| WORKFLOW_CORE
+    WORKER -->|workspace:*| DATABASE
 ```
 
 ### 2.1 Implemented & Verified Components
 
 - **`apps/web`**: Next.js 16.4.5 App Router application with React 19.3.1. Serves a static homepage foundation on port 3000. Verified via Next.js Turbopack production builds, TypeScript checking, and ESLint.
 - **`apps/api`**: NestJS 12.3.2 application operating under NodeNext ESM on port 4000. Configured with a global route prefix (`api/v1`). Exposes `GET /api/v1/health`. Verified via Vitest HTTP integration tests (Supertest) and dependency injection metadata tests.
-- **`apps/worker`**: Standalone Node.js 26 background process scaffold with NodeNext ESM. Verified via child-process smoke tests asserting stdout diagnostic output, empty stderr, and zero exit code.
+- **`apps/worker`**: Standalone Node.js 26 ESM worker implementing Phase 3A's `DeterministicWorkflowRunner` (`@flowforge/worker/runtime`), linear preflight graph planner (`planPhase3ALinearWorkflow`), pure `InputNodeExecutor`, declarative `TransformNodeExecutor` (`json_pick`, `json_set`, `template_string`, `math_op`), and `OutputNodeExecutor`, atomic C4A admission control, C4B per-node checkpoints, and a guarded local PostgreSQL demo CLI (`pnpm --filter @flowforge/worker demo` strictly targeting `FLOWFORGE_DEMO_DATABASE_URL` / `flowforge_dev`) alongside the `src/main.ts` process scaffold.
 - **`packages/contracts`**: Framework-independent shared contract package exporting:
   - System health probe contracts (`HealthResponse`).
   - Workflow graph structural contracts (`WorkflowNodeTypeSchema`, `WorkflowNodeSchema`, `WorkflowEdgeSchema`, `WorkflowGraphSchema`, `WorkflowIdentifierSchema`).
@@ -70,24 +75,15 @@ flowchart LR
   - Branch-conditioned node-output path coverage and advisory dominance analysis (`analyzeWorkflowNodeOutputPathCoverage`).
   - Unified static publish-readiness assessment orchestrating the 5-stage validation pipeline (`validateWorkflowPublishReadiness`).
   - Verified via 389 Vitest runtime unit and integration tests across 7 test files.
-- **`packages/database`**: Standalone PostgreSQL database package and typed client foundation exporting:
-  - Provider-only datasource schema in `prisma/schema.prisma` (`datasource db { provider = "postgresql" }`).
-  - Offline-safe dynamic Prisma 7 configuration in `prisma.config.ts` via `import { defineConfig } from 'prisma/config'`.
-  - 10 domain models: `User`, `Workspace`, `WorkspaceMember`, `Workflow`, `WorkflowVersion`, `Execution`, `NodeExecution`, `ExecutionEvent`, `ApprovalRequest`, `OutboxEvent`.
-  - 5 database enums: `WorkspaceRole`, `ExecutionStatus`, `NodeExecutionStatus`, `ApprovalStatus`, `OutboxStatus`.
-  - Typed client factory (`createPrismaClient`) using `@prisma/adapter-pg` with zero-connection import safety and sanitized error handling.
-  - Verified via 13 Vitest unit tests in `packages/database/test/client.spec.ts`.
+- **`packages/database`**: Standalone PostgreSQL 17 database package (`prisma/schema.prisma`, `prisma.config.ts`, 3 applied migrations, `@prisma/adapter-pg`, URL safety guards `assertTestDatabaseUrl` / `verifyLiveTestDatabaseIdentity`) exporting 10 domain models, 5 enums, `WORKSPACE_PERMISSION_MATRIX`, `WorkspaceRepository`, `WorkflowRepository` (with `Prisma.DbNull` cleared-draft semantics), `WorkflowPublicationRepository`, `ExecutionRepository` (transactional outbox + workspace-namespaced SHA-256 idempotency), `OutboxDeliveryRepository` (`FOR UPDATE SKIP LOCKED` + UUID fencing tokens), `ExecutionLifecycleRepository`, `ExecutionEventRepository`, `NodeExecutionRepository` (`expectedAttempt` fencing), and `ApprovalRepository`.
 - **Tooling & Orchestration**: pnpm 12.16.1 workspaces, Turborepo 2.11.10 task pipeline, TypeScript 6.0.3 strict base, ESLint 10.14.0 flat config, Prettier 3.9.10, and Prisma 7.9.1.
 
-### 2.2 Current Limitations (What Is NOT Yet Implemented)
+### 2.2 Current Limitations (Deferred to Phase 3B+ & Phase 4)
 
-- **Database Migrations & Live Connection**: While `@flowforge/database` schema and client factory are verified, live PostgreSQL migrations (`prisma migrate dev/deploy`) and containerized integration tests are deferred to Milestone 2C-B.
-- **Repositories & Authorization Scoping**: Domain repositories and workspace tenant boundary enforcement are deferred to Milestone 2C-C.
-- **Queue / Cache**: No Redis connection or BullMQ queue integration exists (deferred to Phase 3).
-- **Authentication & Workspace Scoping**: No user accounts, sessions, JWT verification, or workspace membership checks exist in `apps/api` (Phase 2C).
-- **Workflow Publishing Endpoints & Version Persistence**: No HTTP endpoints for saving/publishing workflows (`POST /api/v1/workflows/:id/publish`), database transactions, or immutable version snapshotting exist. `validateWorkflowPublishReadiness` provides pure design-time static assessment only.
-- **Workflow Execution**: No DAG execution runtime, worker task dispatch, LLM provider calls, MCP connections, or state machine exists.
-- **Inter-service Communication**: `apps/web` does not yet call `apps/api`.
+- **Queue / Cache & Relay Dispatch**: No Redis connection, BullMQ job producer/consumer, or automated outbox polling relay runs yet (`OutboxDeliveryRepository` provides persistence primitives only).
+- **General DAG Execution**: Only linear `INPUT -> TRANSFORM -> OUTPUT` graphs are executable in Phase 3A; `CONDITION` branching, joins, parallel scheduling, automatic node retries, durable `RUNNING` execution leases, `LLM`, `MCP_TOOL`, and `WAITING_FOR_APPROVAL` pause/resume remain deferred to Phase 3B+.
+- **Authentication & HTTP Workflows API**: No user sessions, JWT guards, REST workflow/execution controllers, or SSE endpoints exist in `apps/api` yet.
+- **Frontend Canvas**: `apps/web` serves the static foundation page and does not yet call `apps/api`.
 
 ---
 
@@ -155,12 +151,12 @@ flowforge-ai/
 ├── apps/
 │   ├── web/                # Frontend application (@flowforge/web)
 │   ├── api/                # Backend API service (@flowforge/api)
-│   └── worker/             # Background execution worker (@flowforge/worker)
+│   └── worker/             # Deterministic execution worker & demo CLI (@flowforge/worker)
 ├── packages/
-│   ├── contracts/          # Public DTOs and API interfaces (@flowforge/contracts)
-│   ├── workflow-core/      # PLANNED: Pure DAG validation and execution logic
-│   └── database/           # PLANNED: Prisma client, migrations, and repositories
-├── tests/                  # Multi-package integration, E2E, and load suites
+│   ├── contracts/          # Public Zod DTOs, workflow graph & node configs (@flowforge/contracts)
+│   ├── workflow-core/      # Pure DAG analysis & publish-readiness engine (@flowforge/workflow-core)
+│   └── database/           # Prisma 7 client, migrations, and tenant-safe repos (@flowforge/database)
+├── infra/                  # Docker PostgreSQL initialization scripts
 ├── docs/                   # Architecture Decision Records (ADRs) and specs
 ├── turbo.json              # Task dependency graph and caching rules
 └── pnpm-workspace.yaml     # Monorepo workspace package definitions
@@ -172,7 +168,7 @@ flowforge-ai/
 2. **No Peer Application Imports**: Code in `apps/api` must never import from `apps/web` or `apps/worker` (and vice-versa).
 3. **Workspace Linking**: Workspace dependencies must use `"workspace:*"`.
 4. **Upstream Declaration Compilation**: Turborepo enforces `"typecheck": { "dependsOn": ["^build"] }` and `"test": { "dependsOn": ["^build"] }`, ensuring upstream declarations in `packages/` build before downstream consumers typecheck or test.
-5. **Future Domain Packages**: `packages/workflow-core` (pure graph logic) and `packages/database` (Prisma client) will be created when implementation requires them. They must remain framework-agnostic.
+5. **Framework-Agnostic Domain Packages**: `packages/contracts`, `packages/workflow-core`, and `packages/database` remain decoupled from NestJS/Next.js HTTP layers.
 
 ---
 
@@ -321,9 +317,10 @@ The architecture strictly distinguishes durable persistence from real-time event
 3. **Atomic Execution Lifecycle & Sequence Persistence (Phase 2C-C4A)**: `ExecutionLifecycleRepository` locks the parent `Execution` row `FOR UPDATE`, validates `PERMITTED_EXECUTION_TRANSITIONS` (`PENDING -> RUNNING -> COMPLETED | FAILED`), persists DB timestamps, validated `output` (`DbNull` vs `JsonNull`), and sanitized structured errors, and allocates monotonic `ExecutionEvent.sequence` (`COALESCE(MAX(sequence), 0) + 1`) inside the same transaction. Full `RUNNING` execution ownership fencing, heartbeats, and crash recovery of abandoned `RUNNING` executions remain deferred alongside the workflow DAG engine.
 4. **NodeExecution Checkpoint Persistence & Attempt Fencing (Phase 2C-C4B)**: `NodeExecutionRepository` maintains one current checkpoint row per `(executionId, nodeId)` while appending historical attempt events (`NODE_ATTEMPT_STARTED`, `NODE_ATTEMPT_COMPLETED`, `NODE_ATTEMPT_FAILED`) to `ExecutionEvent`. All checkpoint writes lock **Execution → NodeExecution → ExecutionEvent** in strict order, assert `Execution.status === RUNNING`, verify node existence and type against the immutable `WorkflowVersion.definition`, and fence stale attempts via `expectedAttempt`. Automatic node retry scheduling, distributed `RUNNING` node worker leases, and DAG traversal remain deferred to Phase 3.
 5. **ApprovalRequest Persistence & Authorized Human Decisions (Phase 2C-C4C)**: `ApprovalRepository` persists attempt-bound `ApprovalRequest` rows (`nodeAttempt` + `@@unique([nodeExecutionId, nodeAttempt])` via additive migration `20261202154500_add_approval_request_attempt`) under strict **Execution → NodeExecution → ApprovalRequest → ExecutionEvent** locking (`FOR UPDATE`). Internal `createApprovalRequest` verifies published `WorkflowVersion.definition` `APPROVAL` gates and active `RUNNING` `NodeExecution` attempts; human `approveRequest`/`rejectRequest` enforce `approval:decide` (`OWNER`/`ADMIN`), published gate `policy.roles`, non-bypassable `assignedToUserId` assignments, DB-clock expiration checks (`expiresAt <= NOW()`), terminal immutability (`PENDING -> APPROVED | REJECTED`), sanitized `actionPayload`, and atomic `ExecutionEvent` audit logging (`APPROVAL_REQUESTED`, `APPROVAL_APPROVED`, `APPROVAL_REJECTED`). Automatic workflow suspension/resumption (`WAITING_FOR_APPROVAL`), background expiry, and DAG execution remain deferred to Phase 3.
-6. **Ephemeral Event Transport**: A lightweight background publisher relays committed `OutboxEvent` records to Redis Pub/Sub. Redis Pub/Sub acts strictly as an ephemeral, fire-and-forget transport for live UI broadcast; it is NOT a durable queue (durable queuing is handled separately by BullMQ backed by Redis data structures).
-7. **Frontend Delivery via SSE**: The NestJS API subscribes to Redis Pub/Sub channels and streams events to clients over Server-Sent Events (SSE).
-8. **Replay & Catch-Up**: If an SSE connection drops or Redis Pub/Sub messages are lost during network partitions, client reconnect logic requests historical events directly from PostgreSQL (`GET /api/v1/executions/:id/events?since=<timestamp>`), ensuring reliable event recovery without relying on pub/sub persistence.
+6. **Minimal Deterministic Execution Runtime Slice (Phase 3A, `@flowforge/worker/runtime`)**: `DeterministicWorkflowRunner` executes strictly linear published `INPUT -> TRANSFORM -> OUTPUT` workflows against live PostgreSQL. C4A `ExecutionLifecycleRepository.startExecution` (`PENDING -> RUNNING`) acts as the atomic admission gate; the single winning worker loads the pinned `WorkflowVersion.definition`, validates readiness via `@flowforge/workflow-core`, computes bounded deterministic node outputs outside database transactions (`InputNodeExecutor`, declarative `TransformNodeExecutor`, `OutputNodeExecutor`), persists per-node C4B checkpoints and `ExecutionEvent` history in short transactions, and finalizes `Execution.status = COMPLETED` with the actual `OUTPUT` payload. Durable `RUNNING` execution leases, crash recovery, retries, conditional branching, parallel DAG scheduling, and BullMQ/Redis dispatch remain deferred to Phase 3B+.
+7. **Ephemeral Event Transport**: A lightweight background publisher relays committed `OutboxEvent` records to Redis Pub/Sub. Redis Pub/Sub acts strictly as an ephemeral, fire-and-forget transport for live UI broadcast; it is NOT a durable queue (durable queuing is handled separately by BullMQ backed by Redis data structures).
+8. **Frontend Delivery via SSE**: The NestJS API subscribes to Redis Pub/Sub channels and streams events to clients over Server-Sent Events (SSE).
+9. **Replay & Catch-Up**: If an SSE connection drops or Redis Pub/Sub messages are lost during network partitions, client reconnect logic requests historical events directly from PostgreSQL (`GET /api/v1/executions/:id/events?since=<timestamp>`), ensuring reliable event recovery without relying on pub/sub persistence.
 
 ### 8.3 Retry & Error Classification
 

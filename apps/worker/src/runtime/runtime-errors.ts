@@ -1,0 +1,110 @@
+import { type ExecutionFailureInput } from '@flowforge/database';
+
+export type WorkflowRuntimeErrorCode =
+  | 'UNSUPPORTED_WORKFLOW_SHAPE'
+  | 'INVALID_PUBLISHED_DEFINITION'
+  | 'UNSUPPORTED_NODE_OPERATION'
+  | 'INVALID_NODE_INPUT'
+  | 'MISSING_DATA_REFERENCE'
+  | 'TRANSFORM_EXECUTION_FAILED'
+  | 'NODE_STATE_CONFLICT'
+  | 'EXECUTION_LIFECYCLE_CONFLICT'
+  | 'RUNTIME_PERSISTENCE_FAILED'
+  | 'RESOURCE_NOT_FOUND';
+
+/**
+ * Base typed runtime error for Phase 3A deterministic workflow execution.
+ */
+export class WorkflowRuntimeError extends Error {
+  public readonly code: WorkflowRuntimeErrorCode;
+
+  constructor(code: WorkflowRuntimeErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = new.target.name;
+    this.code = code;
+  }
+}
+
+export class UnsupportedWorkflowShapeError extends WorkflowRuntimeError {
+  constructor(message: string, options?: ErrorOptions) {
+    super('UNSUPPORTED_WORKFLOW_SHAPE', message, options);
+  }
+}
+
+export class InvalidPublishedWorkflowError extends WorkflowRuntimeError {
+  public readonly details: readonly string[] | undefined;
+
+  constructor(message: string, details?: readonly string[], options?: ErrorOptions) {
+    super('INVALID_PUBLISHED_DEFINITION', message, options);
+    this.details = details;
+  }
+}
+
+export class UnsupportedNodeOperationError extends WorkflowRuntimeError {
+  constructor(message: string, options?: ErrorOptions) {
+    super('UNSUPPORTED_NODE_OPERATION', message, options);
+  }
+}
+
+export class InvalidNodeInputError extends WorkflowRuntimeError {
+  constructor(message: string, options?: ErrorOptions) {
+    super('INVALID_NODE_INPUT', message, options);
+  }
+}
+
+export class MissingDataReferenceError extends WorkflowRuntimeError {
+  constructor(message: string, options?: ErrorOptions) {
+    super('MISSING_DATA_REFERENCE', message, options);
+  }
+}
+
+export class TransformExecutionError extends WorkflowRuntimeError {
+  constructor(message: string, options?: ErrorOptions) {
+    super('TRANSFORM_EXECUTION_FAILED', message, options);
+  }
+}
+
+export class RuntimePersistenceError extends WorkflowRuntimeError {
+  public readonly secondaryFailure: unknown;
+
+  constructor(
+    code: Extract<
+      WorkflowRuntimeErrorCode,
+      'NODE_STATE_CONFLICT' | 'EXECUTION_LIFECYCLE_CONFLICT' | 'RUNTIME_PERSISTENCE_FAILED'
+    >,
+    message: string,
+    options?: ErrorOptions & { readonly secondaryFailure?: unknown },
+  ) {
+    super(code, message, options);
+    this.secondaryFailure = options?.secondaryFailure;
+  }
+}
+
+export function toSanitizedExecutionFailureInput(error: unknown): ExecutionFailureInput {
+  if (error instanceof WorkflowRuntimeError) {
+    return {
+      code: error.code,
+      message: error.message,
+      retryable: false,
+      ...(error instanceof InvalidPublishedWorkflowError &&
+      error.details &&
+      error.details.length > 0
+        ? { details: { issues: error.details.slice(0, 10) } }
+        : {}),
+    };
+  }
+
+  if (error instanceof Error) {
+    return {
+      code: 'WORKFLOW_RUNTIME_ERROR',
+      message: error.message || 'Workflow execution failed unexpectedly.',
+      retryable: false,
+    };
+  }
+
+  return {
+    code: 'WORKFLOW_RUNTIME_ERROR',
+    message: 'Workflow execution failed unexpectedly.',
+    retryable: false,
+  };
+}

@@ -196,9 +196,8 @@ flowchart TD
    - Implement job queue dispatch (`POST /api/v1/workflows/:id/execute` returning HTTP 202).
    - _Deliverable_: BullMQ queue module in NestJS.
 2. **Worker Execution Engine (`apps/worker`)**:
-   - Implement BullMQ worker consumers pulling execution jobs.
-   - Traverse the DAG in topological order, executing ready nodes concurrently where dependency graphs allow.
-   - _Deliverable_: Asynchronous DAG executor in `@flowforge/worker`.
+   - **Milestone 3A (Completed)**: Minimal Deterministic Linear Workflow Runtime (`@flowforge/worker/runtime`). Implemented `DeterministicWorkflowRunner` (non-mutating preflight graph check prior to `PENDING -> RUNNING` admission), `planPhase3ALinearWorkflow` (reusing `validateWorkflowPublishReadiness` and enforcing linear `INPUT -> TRANSFORM -> OUTPUT`), `NodeExecutor` contract (`InputNodeExecutor` rejecting `null`/non-object input when fields are declared, declarative `TransformNodeExecutor`, `OutputNodeExecutor`, `NodeExecutorRegistry`), execution-local value map & path resolution (`ValueReference`: `input`, `node_output`), short-transaction C4A/C4B lifecycle/checkpoint persistence outside pure compute, atomic C4A duplicate-run admission control, guarded local CLI demo (`pnpm --filter @flowforge/worker demo` + `demo:cleanup` strictly scoped to `flowforge_dev`), typed `WorkflowRuntimeError` hierarchy, offline unit tests, and end-to-end PostgreSQL 17 integration tests integrated into CI.
+   - **Phase 3B+ (Upcoming)**: Implement BullMQ worker consumers, general DAG topological/parallel execution, conditional branching, join synchronization, retry policies, and crash recovery.
 3. **Durable Checkpoints & Idempotency**:
    - Persist node execution states (`PENDING`, `RUNNING`, `COMPLETED`, `SKIPPED`, `FAILED`) to PostgreSQL immediately upon node completion.
    - Enforce idempotency keys (`executionId:nodeId:attempt`) to skip already completed nodes upon job re-delivery.
