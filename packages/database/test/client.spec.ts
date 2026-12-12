@@ -20,6 +20,7 @@ import {
   type ExecutionEvent,
   type ApprovalRequest,
   type OutboxEvent,
+  type AuthSession,
 } from '../src/index.js';
 
 describe('@flowforge/database - Client & Schema Foundation', () => {
@@ -324,6 +325,15 @@ describe('@flowforge/database - Client & Schema Foundation', () => {
       expect(schemaContent).toMatch(
         /model\s+OutboxEvent\s*\{[\s\S]*?@@index\(\[status,\s*nextRetryAt\]\)/,
       );
+    });
+
+    it('should define optional credential passwordHash on User and AuthSession tokenHash uniqueness with User cascade', () => {
+      expect(schemaContent).toMatch(/model\s+User\s*\{[\s\S]*?passwordHash\s+String\?/);
+      expect(schemaContent).toMatch(
+        /model\s+AuthSession\s*\{[\s\S]*?tokenHash\s+String\s+@unique[\s\S]*?user\s+User\s+@relation\([^)]*onDelete:\s*Cascade[^)]*\)/,
+      );
+      const sessionTypeSample: Partial<AuthSession> = { familyId: 'family-1' };
+      expect(sessionTypeSample.familyId).toBe('family-1');
     });
   });
 });

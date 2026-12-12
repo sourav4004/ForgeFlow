@@ -1,0 +1,118 @@
+import {
+  type ArgumentsHost,
+  Catch,
+  type ExceptionFilter,
+  HttpException,
+  HttpStatus,
+} from '@nestjs/common';
+import {
+  AccessDeniedError,
+  ConflictError,
+  RepositoryError,
+  ResourceNotFoundError,
+  ValidationFailedError,
+} from '@flowforge/database';
+import type { Response } from 'express';
+
+export interface SanitizedHttpErrorBody {
+  readonly statusCode: number;
+  readonly error: string;
+  readonly message: string;
+  readonly issues?: readonly {
+    readonly path: readonly (string | number)[];
+    readonly message: string;
+  }[];
+}
+
+function statusNameForCode(status: number): string {
+  switch (status) {
+    case HttpStatus.BAD_REQUEST:
+      return 'Bad Request';
+    case HttpStatus.UNAUTHORIZED:
+      return 'Unauthorized';
+    case HttpStatus.FORBIDDEN:
+      return 'Forbidden';
+    case HttpStatus.NOT_FOUND:
+      return 'Not Found';
+    case HttpStatus.CONFLICT:
+      return 'Conflict';
+    case HttpStatus.TOO_MANY_REQUESTS:
+      return 'Too Many Requests';
+    default:
+      return 'Internal Server Error';
+  }
+}
+
+/**
+ * Maps Nest HTTP and `@flowforge/database` domain exceptions into consistent, sanitized JSON error responses.
+ * Never exposes stack traces, SQL strings, connection URLs, password hashes, or tokens.
+ */
+@Catch()
+export class SanitizedHttpExceptionFilter implements ExceptionFilter {
+  public catch(exception: unknown, host: ArgumentsHost): void {
+    const ctx = host.switchToHttp();
+    const response = ctx.getResponse<Response>();
+
+    if (exception instanceof HttpException) {
+      const status = exception.getStatus();
+      const rawResponse = exception.getResponse();
+
+      let message = exception.message || statusNameForCode(status);
+      let issues: SanitizedHttpErrorBody['issues'];
+
+      if (typeof rawResponse === 'string') {
+        message = rawResponse;
+      } else if (typeof rawResponse === 'object' && rawResponse !== null) {
+        const record = rawResponse as Record<string, unknown>;
+        if (typeof record['message'] === 'string') {
+          message = record['message'];
+        } else if (Array.isArray(record['message']) && typeof record['message'][0] === 'string') {
+          message = record['message'][0];
+        }
+        if (Array.isArray(record['issues'])) {
+          issues = record['issues'] as SanitizedHttpErrorBody['issues'];
+        }
+      }
+
+      const body: SanitizedHttpErrorBody = {
+        statusCode: status,
+        error: statusNameForCode(status),
+        message,
+        ...(issues ? { issues } : {}),
+      };
+      response.status(status).json(body);
+      return;
+    }
+
+    if (exception instanceof RepositoryError) {
+      let status = HttpStatus.INTERNAL_SERVER_ERROR;
+      if (exception instanceof ConflictError) {
+        status = HttpStatus.CONFLICT;
+      } else if (exception instanceof ValidationFailedError) {
+        status = HttpStatus.BAD_REQUEST;
+      } else if (exception instanceof AccessDeniedError) {
+        status = HttpStatus.FORBIDDEN;
+      } else if (exception instanceof ResourceNotFoundError) {
+        status = HttpStatus.NOT_FOUND;
+      }
+
+      const body: SanitizedHttpErrorBody = {
+        statusCode: status,
+        error: statusNameForCode(status),
+        message: exception.message,
+        ...(exception instanceof ValidationFailedError && exception.issues.length > 0
+          ? { issues: exception.issues }
+          : {}),
+      };
+      response.status(status).json(body);
+      return;
+    }
+
+    const fallback: SanitizedHttpErrorBody = {
+      statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+      error: 'Internal Server Error',
+      message: 'An unexpected internal error occurred.',
+    };
+    response.status(HttpStatus.INTERNAL_SERVER_ERROR).json(fallback);
+  }
+}

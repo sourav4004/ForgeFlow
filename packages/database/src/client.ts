@@ -17,6 +17,7 @@ import {
   type ExecutionEvent,
   type ApprovalRequest,
   type OutboxEvent,
+  type AuthSession,
 } from './generated/client/client.js';
 
 export interface CreatePrismaClientOptions {
@@ -61,4 +62,5 @@ export type {
   ExecutionEvent,
   ApprovalRequest,
   OutboxEvent,
+  AuthSession,
 };

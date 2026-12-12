@@ -323,3 +323,15 @@ export {
 } from './approval/approval-validation.js';
 
 export { ApprovalRepository } from './approval/approval.repository.js';
+
+export { AuthRepository } from './auth/auth.repository.js';
+
+export type {
+  AuthUserRecord,
+  AuthUserCredentialsRecord,
+  AuthSessionRecord,
+  CreateUserWithSessionInput,
+  CreateAuthSessionInput,
+  RotateRefreshSessionInput,
+  RotateRefreshSessionResult,
+} from './auth/auth-types.js';

@@ -23,6 +23,13 @@ export default defineConfig({
     globals: false,
     watch: false,
     include: ['test/**/*.{spec,e2e-spec}.ts', 'src/**/*.spec.ts'],
-    exclude: ['dist/**', 'node_modules/**', '.next/**', 'coverage/**', '.turbo/**'],
+    exclude: [
+      'test/integration/**',
+      'dist/**',
+      'node_modules/**',
+      '.next/**',
+      'coverage/**',
+      '.turbo/**',
+    ],
   },
 });

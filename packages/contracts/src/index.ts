@@ -1,6 +1,27 @@
 export type { HealthResponse } from './health/health-response.js';
 
 export {
+  AUTH_EMAIL_MAX_LENGTH,
+  AUTH_PASSWORD_MIN_LENGTH,
+  AUTH_PASSWORD_MAX_LENGTH,
+  AUTH_NAME_MAX_LENGTH,
+  AUTH_PASSWORD_POLICY_DESCRIPTION,
+  normalizeAuthEmail,
+  NormalizedEmailSchema,
+  PasswordPolicySchema,
+  LoginPasswordSchema,
+  OptionalDisplayNameSchema,
+  RegisterRequestSchema,
+  LoginRequestSchema,
+  type RegisterRequestDto,
+  type LoginRequestDto,
+  type AuthUserDto,
+  type AuthTokenResponse,
+  type AuthLogoutResponse,
+  type AuthenticatedActorDto,
+} from './auth/auth-contracts.js';
+
+export {
   WORKFLOW_IDENTIFIER_MAX_LENGTH,
   WorkflowIdentifierSchema,
   type WorkflowIdentifier,

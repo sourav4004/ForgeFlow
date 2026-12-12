@@ -2,13 +2,12 @@
 
 Multi-tenant workflow automation platform built in TypeScript, combining strict Zod graph contracts, static DAG publish-readiness verification, transactional PostgreSQL 17 persistence, and a deterministic worker runtime.
 
-## What FlowForge AI Can Execute Today (Phase 3A)
+## What Works Today (Phase 3A + Phase 3B-A)
 
-FlowForge AI executes real published **`INPUT -> TRANSFORM -> OUTPUT`** workflows end-to-end against PostgreSQL 17 via `DeterministicWorkflowRunner` (`@flowforge/worker/runtime`):
-
-- **Tenant-Safe Persistence & Publishing**: Workspace isolation, role-gated draft CRUD (`OWNER`/`ADMIN`/`MEMBER`), immutable `WorkflowVersion` snapshots, atomic `Execution` + `OutboxEvent` creation (`EXECUTION_REQUESTED`), leased outbox claiming, `ExecutionLifecycle` transitions, per-node checkpoints, and `ApprovalRequest` audit persistence.
-- **Deterministic Linear Runtime (`INPUT -> TRANSFORM -> OUTPUT`)**: Preflights pinned `WorkflowVersion.definition` before `PENDING -> RUNNING` admission, enforces atomic single-winner execution admission, evaluates `INPUT` fields/defaults, declarative `TRANSFORM` rules (`json_pick`, `json_set`, `template_string`, `math_op`), and `OUTPUT` payload mappings, persists per-node checkpoints (`NodeExecution`) and sequential `ExecutionEvent` history, and writes the computed final `Execution.output`.
-- **Deferred to Phase 3B+**: General DAG branching/parallelism (`CONDITION`), join synchronization, BullMQ/Redis dispatch, automatic retries/durable `RUNNING` worker leases, LLM/MCP node execution, approval pause/resume (`WAITING_FOR_APPROVAL`), and REST/SSE controllers.
+- **Authentication & Sessions (`@flowforge/api`, Phase 3B-A)**: Email/password registration (`POST /api/v1/auth/register`) with Argon2id hashing, credential verification (`POST /api/v1/auth/login`), short-lived `HS256` JWT access tokens, HttpOnly opaque refresh cookies (`Path=/api/v1/auth`) backed by PostgreSQL `AuthSession` rotation and reuse-triggered family revocation (`POST /api/v1/auth/refresh`, `POST /api/v1/auth/logout`), Origin/Referer validation with non-wildcard CORS, process-local in-memory rate limiting, and `GET /api/v1/auth/me` via `JwtAuthGuard` + `@CurrentActor()`.
+- **Tenant-Safe Persistence & Publishing (`@flowforge/database`)**: Workspace isolation, role-gated draft CRUD (`OWNER`/`ADMIN`/`MEMBER`), immutable `WorkflowVersion` snapshots, atomic `Execution` + `OutboxEvent` creation, leased outbox claiming, `ExecutionLifecycle` transitions, per-node checkpoints, and `ApprovalRequest` audit persistence.
+- **Deterministic Linear Runtime (`@flowforge/worker/runtime`, Phase 3A)**: Preflights pinned `WorkflowVersion.definition` before `PENDING -> RUNNING` admission, enforces atomic single-winner execution admission, evaluates `INPUT` fields/defaults, declarative `TRANSFORM` rules (`json_pick`, `json_set`, `template_string`, `math_op`), and `OUTPUT` payload mappings, persists `NodeExecution` checkpoints and sequential `ExecutionEvent` history, and writes computed `Execution.output`.
+- **Deferred to Phase 3B-B+ & Phase 4**: Workspace/workflow/execution HTTP controllers, password reset emails, email verification, OAuth/SSO, MFA, general DAG branching/parallelism (`CONDITION`), join synchronization, BullMQ/Redis dispatch, durable `RUNNING` worker leases, LLM/MCP node execution, and approval pause/resume (`WAITING_FOR_APPROVAL`).
 
 ## Architecture Overview
 
@@ -22,17 +21,19 @@ flowchart LR
     end
 
     subgraph Runtime["Apps"]
+        API["@flowforge/api<br/>NestJS 12 (Health & Auth API)"]
         WRK["@flowforge/worker<br/>DeterministicWorkflowRunner & Demo CLI"]
-        API["@flowforge/api<br/>NestJS 12 Health Scaffold"]
         WEB["@flowforge/web<br/>Next.js 16 Scaffold"]
     end
 
     PG[("PostgreSQL 17<br/>flowforge_dev / flowforge_test")]
 
+    D --> API
     D --> WRK
     C --> WRK
     W --> WRK
     C --> API
+    API --> PG
     WRK --> PG
 ```
 
@@ -107,6 +108,26 @@ Optional scoped cleanup command:
   pnpm --filter @flowforge/worker demo:cleanup -- --workspace-id 7d339d37-82f7-4f52-a29d-a3f729b65e16 --user-id 5413c5ae-cf96-46a1-aef8-342787ac3f78
 ```
 
+### 3. Start the FlowForge API Locally
+
+Required secrets and database settings are validated strictly at startup with zero weak defaults (see [`apps/api/.env.example`](./apps/api/.env.example)):
+
+```powershell
+# PowerShell example targeting local flowforge_dev after running migrations
+$env:NODE_ENV="development"
+$env:PORT="4000"
+$env:DATABASE_URL="postgresql://postgres:flowforge_disposable_local_dev_only@127.0.0.1:5432/flowforge_dev?schema=public"
+$env:AUTH_JWT_SECRET="<at-least-32-character-high-entropy-secret>"
+$env:AUTH_JWT_ISSUER="flowforge-api"
+$env:AUTH_JWT_AUDIENCE="flowforge-clients"
+$env:AUTH_TRUSTED_ORIGINS="http://localhost:3000"
+$env:AUTH_COOKIE_SECURE="false"
+pnpm --filter @flowforge/api build
+node apps/api/dist/main.js
+```
+
+Once running on `http://localhost:4000/api/v1`, endpoints include `GET /api/v1/health`, `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, `POST /api/v1/auth/logout`, and `GET /api/v1/auth/me`. Stateless JWT access tokens remain valid until their short configured expiration even after logout revokes the refresh session.
+
 ## Technologies Used
 
 - **Language & Runtime**: TypeScript `6.0.3` (strict mode, NodeNext ESM), Node.js `26.x`
@@ -130,6 +151,7 @@ pnpm run test
 # Live PostgreSQL 17 integration suites (requires explicit FLOWFORGE_TEST_DATABASE_URL targeting flowforge_test)
 pnpm --filter @flowforge/database test:integration
 pnpm --filter @flowforge/worker test:integration
+pnpm --filter @flowforge/api test:integration
 ```
 
 For full per-suite methodology and CI pipeline steps, see [ARCHITECTURE.md](./ARCHITECTURE.md) and [`.github/workflows/ci.yml`](./.github/workflows/ci.yml).

@@ -1,21 +1,21 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
+import { configureApiApp } from './app.bootstrap.js';
 import { AppModule } from './app.module.js';
+import { loadAndValidateApiConfig } from './config/api-config.js';
 
 async function bootstrap(): Promise<void> {
+  const config = loadAndValidateApiConfig(process.env);
   const app = await NestFactory.create(AppModule);
-  app.setGlobalPrefix('api/v1');
+  configureApiApp(app, config);
+  app.enableShutdownHooks();
 
-  const rawPort = process.env['PORT'];
-  const parsedPort = rawPort ? Number.parseInt(rawPort, 10) : 4000;
-  const port =
-    Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 4000;
-
-  await app.listen(port);
-  console.log(`FlowForge API is running on: http://localhost:${port}/api/v1`);
+  await app.listen(config.port);
+  process.stdout.write(`FlowForge API is running on: http://localhost:${config.port}/api/v1\n`);
 }
 
 bootstrap().catch((err: unknown) => {
-  console.error('Failed to start FlowForge API:', err);
+  const message = err instanceof Error ? err.message : 'Unknown API startup failure.';
+  process.stderr.write(`Failed to start FlowForge API: ${message}\n`);
   process.exit(1);
 });

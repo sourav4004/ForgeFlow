@@ -1291,6 +1291,60 @@ To maintain technical integrity and prevent false assumptions, verification evid
 
 ---
 
+### Milestone 3B-A — Authentication, Session Management and Trusted Actor Identity
+
+- **Date**: 2026-12-11
+- **Status**: `COMPLETED`
+- **Scope**: Implement production-minded credential authentication (`POST /api/v1/auth/register`, `/login`, `/refresh`, `/logout`, `GET /api/v1/auth/me`), additive `User.passwordHash` + `AuthSession` persistence, `AuthRepository`, short-lived HS256 JWT access tokens, HttpOnly opaque refresh cookie rotation with family reuse revocation, `JwtAuthGuard` + `@CurrentActor()`, `OriginValidationGuard`, non-wildcard credentialed CORS, and process-local throttling in `apps/api`.
+- **Files Created**:
+  - `packages/contracts/src/auth/auth-contracts.ts`
+  - `packages/contracts/test/auth-contracts.spec.ts`
+  - `packages/database/prisma/migrations/20261211064029_add_user_password_and_auth_sessions/migration.sql`
+  - `packages/database/src/auth/auth-types.ts`
+  - `packages/database/src/auth/auth.repository.ts`
+  - `packages/database/test/auth-repository.spec.ts`
+  - `apps/api/.env.example`
+  - `apps/api/src/config/api-config.ts`
+  - `apps/api/src/config/api-config.module.ts`
+  - `apps/api/src/common/filters/http-exception.filter.ts`
+  - `apps/api/src/common/pipes/zod-validation.pipe.ts`
+  - `apps/api/src/database/prisma.service.ts`
+  - `apps/api/src/database/database.module.ts`
+  - `apps/api/src/auth/auth.constants.ts`
+  - `apps/api/src/auth/auth-cookie.utils.ts`
+  - `apps/api/src/auth/password-hasher.service.ts`
+  - `apps/api/src/auth/auth-token.service.ts`
+  - `apps/api/src/auth/guards/origin-validation.guard.ts`
+  - `apps/api/src/auth/guards/jwt-auth.guard.ts`
+  - `apps/api/src/auth/decorators/current-actor.decorator.ts`
+  - `apps/api/src/auth/auth.service.ts`
+  - `apps/api/src/auth/auth.controller.ts`
+  - `apps/api/src/auth/auth.module.ts`
+  - `apps/api/src/app.bootstrap.ts`
+  - `apps/api/vitest.integration.config.ts`
+  - `apps/api/test/auth-unit.spec.ts`
+  - `apps/api/test/integration/auth-api.spec.ts`
+- **Files Modified**:
+  - `packages/contracts/src/index.ts`
+  - `packages/database/prisma/schema.prisma`
+  - `packages/database/src/client.ts`
+  - `packages/database/src/index.ts`
+  - `packages/database/test/client.spec.ts`
+  - `apps/api/package.json`
+  - `apps/api/vitest.config.ts`
+  - `apps/api/src/app.module.ts`
+  - `apps/api/src/main.ts`
+  - `apps/api/test/health.e2e-spec.ts`
+  - `pnpm-lock.yaml`
+  - `.github/workflows/ci.yml`
+  - `README.md`, `ARCHITECTURE.md`, `DEVELOPMENT_PLAN.md`, `DEVELOPMENT_LOG.md`, `CHANGELOG.md`
+- **Verification**: `[AGENT-LOCAL]`
+  - Verified offline unit/type/lint/format/build suites across monorepo (`988` offline tests across `37` files) and live PostgreSQL 17 integration suites twice consecutively (`@flowforge/database` `80` tests, `@flowforge/worker` `4` tests, `@flowforge/api` `4` tests; `88` live tests across `10` files) with zero residual fixtures and startup fail-closed verification.
+- **Known Limitations**:
+  - Access JWTs remain stateless until short expiration after logout; rate limiting (`@nestjs/throttler`) is process-local in memory (not distributed across instances); password reset, email verification, OAuth/SSO, MFA, and workspace/workflow endpoints remain deferred to Phase 3B-B+.
+
+---
+
 ## 4. Upcoming Work
 
 ### Phase 3 — Durable Execution Runtime, Queue Dispatch & AI Node Workers (3B+)

@@ -1,7 +1,29 @@
 import { Module } from '@nestjs/common';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { AuthModule } from './auth/auth.module.js';
+import { ApiConfigService } from './config/api-config.js';
+import { ApiConfigModule } from './config/api-config.module.js';
+import { DatabaseModule } from './database/database.module.js';
 import { HealthModule } from './modules/health/health.module.js';
 
 @Module({
-  imports: [HealthModule],
+  imports: [
+    ApiConfigModule,
+    DatabaseModule,
+    ThrottlerModule.forRootAsync({
+      inject: [ApiConfigService],
+      useFactory: (configService: ApiConfigService) => ({
+        throttlers: [
+          {
+            name: 'default',
+            ttl: configService.values.authRateLimitTtlMs,
+            limit: configService.values.authRateLimitMax,
+          },
+        ],
+      }),
+    }),
+    HealthModule,
+    AuthModule,
+  ],
 })
 export class AppModule {}

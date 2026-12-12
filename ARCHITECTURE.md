@@ -23,9 +23,9 @@ The FlowForge AI architecture adheres to nine foundational engineering principle
 
 ---
 
-## 2. Current Implemented Architecture (Phase 3A Baseline)
+## 2. Current Implemented Architecture (Phase 3B-A Baseline)
 
-The repository implements Phase 1 Engineering Foundation, Phase 2A Shared Contracts & Node Configurations, Phase 2B Workflow Graph Core & DAG Publish-Readiness, Phase 2C PostgreSQL 17 Migrations & Repository Layer (tenant isolation, immutable publishing, transactional outbox & lease recovery, execution/node lifecycle history, approval persistence), and Phase 3A Deterministic Linear Execution Runtime (`INPUT -> TRANSFORM -> OUTPUT`). Distributed BullMQ/Redis queue consumers, branching DAG scheduling, LLM/MCP node execution, and HTTP/SSE controllers remain deferred to Phase 3B+.
+The repository implements Phase 1 Engineering Foundation, Phase 2A Shared Contracts & Node Configurations, Phase 2B Workflow Graph Core & DAG Publish-Readiness, Phase 2C PostgreSQL 17 Migrations & Repository Layer, Phase 3A Deterministic Linear Execution Runtime (`INPUT -> TRANSFORM -> OUTPUT`), and Phase 3B-A User Authentication, Refresh-Session Lifecycle & Trusted Actor Guard (`apps/api`). Distributed BullMQ/Redis queue consumers, branching DAG scheduling, LLM/MCP node execution, and workspace/workflow REST/SSE controllers remain deferred to Phase 3B-B+ and Phase 4.
 
 ```mermaid
 flowchart LR
@@ -33,18 +33,19 @@ flowchart LR
         direction TB
         subgraph Apps["Applications (apps/)"]
             WEB["@flowforge/web<br/>Next.js 16.4.5<br/>Port 3000<br/>(Static Homepage)"]
-            API["@flowforge/api<br/>NestJS 12.3.2<br/>Port 4000<br/>(GET /api/v1/health)"]
+            API["@flowforge/api<br/>NestJS 12.3.2<br/>Port 4000<br/>(/api/v1/health & /api/v1/auth/*)"]
             WORKER["@flowforge/worker<br/>Node.js 26 ESM<br/>(Phase 3A Linear Runtime + Demo CLI)"]
         end
 
         subgraph Packages["Shared Packages (packages/)"]
-            CONTRACTS["@flowforge/contracts<br/>Zod 4 Schemas & DTOs<br/>(WorkflowGraph, NodeConfigs)"]
+            CONTRACTS["@flowforge/contracts<br/>Zod 4 Schemas & DTOs<br/>(WorkflowGraph, Auth, NodeConfigs)"]
             WORKFLOW_CORE["@flowforge/workflow-core<br/>Pure DAG Engine & Diagnostics<br/>(Publish-Readiness)"]
-            DATABASE["@flowforge/database<br/>Prisma 7 & PostgreSQL 17 Repos<br/>(Tenant, Publish, Outbox, Lifecycle, Approval)"]
+            DATABASE["@flowforge/database<br/>Prisma 7 & PostgreSQL 17 Repos<br/>(AuthSession, Tenant, Publish, Outbox, Lifecycle, Approval)"]
         end
     end
 
     API -->|workspace:*| CONTRACTS
+    API -->|workspace:*| DATABASE
     WORKFLOW_CORE -->|workspace:*| CONTRACTS
     DATABASE -->|workspace:*| CONTRACTS
     DATABASE -->|workspace:*| WORKFLOW_CORE
@@ -56,33 +57,18 @@ flowchart LR
 ### 2.1 Implemented & Verified Components
 
 - **`apps/web`**: Next.js 16.4.5 App Router application with React 19.3.1. Serves a static homepage foundation on port 3000. Verified via Next.js Turbopack production builds, TypeScript checking, and ESLint.
-- **`apps/api`**: NestJS 12.3.2 application operating under NodeNext ESM on port 4000. Configured with a global route prefix (`api/v1`). Exposes `GET /api/v1/health`. Verified via Vitest HTTP integration tests (Supertest) and dependency injection metadata tests.
+- **`apps/api`**: NestJS 12.3.2 application operating under NodeNext ESM on port 4000 with global prefix `api/v1`, exposing public `GET /api/v1/health` and Phase 3B-A authentication endpoints (`/api/v1/auth/register`, `/login`, `/refresh`, `/logout`, `/me`) with strict startup config validation, Argon2id (`@node-rs/argon2`) password hashing, HS256 access JWTs (`@nestjs/jwt`), opaque HttpOnly refresh cookies (`Path=/api/v1/auth`) with PostgreSQL `AuthSession` rotation and reuse family revocation, `Origin`/`Referer` validation + non-wildcard credentialed CORS, process-local in-memory `@nestjs/throttler`, `JwtAuthGuard`, `@CurrentActor()`, and `SanitizedHttpExceptionFilter`.
 - **`apps/worker`**: Standalone Node.js 26 ESM worker implementing Phase 3A's `DeterministicWorkflowRunner` (`@flowforge/worker/runtime`), linear preflight graph planner (`planPhase3ALinearWorkflow`), pure `InputNodeExecutor`, declarative `TransformNodeExecutor` (`json_pick`, `json_set`, `template_string`, `math_op`), and `OutputNodeExecutor`, atomic C4A admission control, C4B per-node checkpoints, and a guarded local PostgreSQL demo CLI (`pnpm --filter @flowforge/worker demo` strictly targeting `FLOWFORGE_DEMO_DATABASE_URL` / `flowforge_dev`) alongside the `src/main.ts` process scaffold.
-- **`packages/contracts`**: Framework-independent shared contract package exporting:
-  - System health probe contracts (`HealthResponse`).
-  - Workflow graph structural contracts (`WorkflowNodeTypeSchema`, `WorkflowNodeSchema`, `WorkflowEdgeSchema`, `WorkflowGraphSchema`, `WorkflowIdentifierSchema`).
-  - Discriminated value bindings (`LiteralBindingSchema`, `InputValueReferenceSchema`, `NodeOutputValueReferenceSchema`, `ValueBindingSchema`).
-  - Seven typed node-specific configuration schemas (`INPUT`, `OUTPUT`, `TRANSFORM`, `CONDITION`, `LLM`, `MCP_TOOL`, `APPROVAL`).
-  - Discriminated configured node union (`ConfiguredWorkflowNodeSchema`, `ConfiguredWorkflowNode`).
-  - Workflow-level node configuration validation and diagnostics (`validateNodeConfig`, `validateWorkflowNodeConfigs`, `formatValidationPath`).
-  - Verified via 440 Vitest runtime schema tests and compile-time type constraint testing (`@ts-expect-error`).
-- **`packages/workflow-core`**: Standalone, framework-independent pure DAG analysis and static validation engine exporting:
-  - Graph structural integrity and deterministic topological sorting (`analyzeWorkflowGraph`).
-  - CONDITION branch rules and static forward/reverse reachability (`validateWorkflowGraphSemantics`).
-  - Strict entry/terminal boundary topology (`validateWorkflowEntryExitTopology`).
-  - Static node-output reference lineage and reverse DAG ancestry (`validateWorkflowNodeOutputReferences`).
-  - Workflow-wide trigger input reference scope and ambiguity validation (`validateWorkflowInputReferences`).
-  - Branch-conditioned node-output path coverage and advisory dominance analysis (`analyzeWorkflowNodeOutputPathCoverage`).
-  - Unified static publish-readiness assessment orchestrating the 5-stage validation pipeline (`validateWorkflowPublishReadiness`).
-  - Verified via 389 Vitest runtime unit and integration tests across 7 test files.
-- **`packages/database`**: Standalone PostgreSQL 17 database package (`prisma/schema.prisma`, `prisma.config.ts`, 3 applied migrations, `@prisma/adapter-pg`, URL safety guards `assertTestDatabaseUrl` / `verifyLiveTestDatabaseIdentity`) exporting 10 domain models, 5 enums, `WORKSPACE_PERMISSION_MATRIX`, `WorkspaceRepository`, `WorkflowRepository` (with `Prisma.DbNull` cleared-draft semantics), `WorkflowPublicationRepository`, `ExecutionRepository` (transactional outbox + workspace-namespaced SHA-256 idempotency), `OutboxDeliveryRepository` (`FOR UPDATE SKIP LOCKED` + UUID fencing tokens), `ExecutionLifecycleRepository`, `ExecutionEventRepository`, `NodeExecutionRepository` (`expectedAttempt` fencing), and `ApprovalRepository`.
+- **`packages/contracts`**: Framework-independent shared contract package exporting health probes, authentication Zod schemas/DTOs (`RegisterRequestSchema`, `LoginRequestSchema`, `AuthTokenResponse`, `AuthUserDto`, `AuthenticatedActorDto`, `normalizeAuthEmail`), workflow graph/node config schemas, and configuration validation helpers.
+- **`packages/workflow-core`**: Standalone, framework-independent pure DAG analysis and static publish-readiness engine (`validateWorkflowPublishReadiness`, `analyzeWorkflowGraph`, etc.).
+- **`packages/database`**: Standalone PostgreSQL 17 database package (`prisma/schema.prisma`, `prisma.config.ts`, `4` applied migrations, `@prisma/adapter-pg`, URL safety guards) exporting `11` domain models (`User` including nullable `passwordHash`, `AuthSession`, `Workspace`, `WorkspaceMember`, `Workflow`, `WorkflowVersion`, `Execution`, `NodeExecution`, `ExecutionEvent`, `ApprovalRequest`, `OutboxEvent`), `5` enums, `WORKSPACE_PERMISSION_MATRIX`, `AuthRepository`, `WorkspaceRepository`, `WorkflowRepository`, `WorkflowPublicationRepository`, `ExecutionRepository`, `OutboxDeliveryRepository`, `ExecutionLifecycleRepository`, `ExecutionEventRepository`, `NodeExecutionRepository`, and `ApprovalRepository`.
 - **Tooling & Orchestration**: pnpm 12.16.1 workspaces, Turborepo 2.11.10 task pipeline, TypeScript 6.0.3 strict base, ESLint 10.14.0 flat config, Prettier 3.9.10, and Prisma 7.9.1.
 
-### 2.2 Current Limitations (Deferred to Phase 3B+ & Phase 4)
+### 2.2 Current Limitations (Deferred to Phase 3B-B+ & Phase 4)
 
 - **Queue / Cache & Relay Dispatch**: No Redis connection, BullMQ job producer/consumer, or automated outbox polling relay runs yet (`OutboxDeliveryRepository` provides persistence primitives only).
 - **General DAG Execution**: Only linear `INPUT -> TRANSFORM -> OUTPUT` graphs are executable in Phase 3A; `CONDITION` branching, joins, parallel scheduling, automatic node retries, durable `RUNNING` execution leases, `LLM`, `MCP_TOOL`, and `WAITING_FOR_APPROVAL` pause/resume remain deferred to Phase 3B+.
-- **Authentication & HTTP Workflows API**: No user sessions, JWT guards, REST workflow/execution controllers, or SSE endpoints exist in `apps/api` yet.
+- **Workflow / Workspace HTTP APIs & Deferred Auth Features**: REST endpoints for workspaces, workflows, executions, and SSE streaming remain deferred to Phase 3B-B+, as do password reset email delivery, email verification, OAuth/SSO, MFA, and Redis-backed distributed rate limiting (`@nestjs/throttler` currently runs process-local in memory).
 - **Frontend Canvas**: `apps/web` serves the static foundation page and does not yet call `apps/api`.
 
 ---
@@ -333,8 +319,11 @@ The architecture strictly distinguishes durable persistence from real-time event
 
 ### 9.1 Authentication & Workspace Scoping
 
-- User sessions are authenticated using secure HTTP-only session cookies / JWTs.
-- Every API endpoint verifies that the authenticated user possesses valid `WorkspaceMember` authorization before reading or modifying workflows or executions.
+- **Password & Credential Security (Phase 3B-A)**: Passwords are validated against `PasswordPolicySchema` (12–128 chars, upper+lower+number/symbol, zero control chars), normalized via `normalizeAuthEmail`, and hashed exclusively using Argon2id (`@node-rs/argon2`, `m=19456`, `t=2`, `p=1`). Login runs symmetric Argon2id verification against missing/null-hash users and always returns a generic `"Invalid email or password."` error.
+- **Short-Lived JWT Access Tokens & Stateless Revocation Limitation (Phase 3B-A)**: Access tokens are signed strictly with `HS256` (`sub`, `jti`, `iss`, `aud`, `exp`) and verified by `JwtAuthGuard` alongside live `User` row checks to populate `@CurrentActor()` (`actorUserId`, `email`, `name`, `tokenId`). Client-supplied user/workspace headers are never trusted. Because access tokens remain stateless, an already-issued access JWT stays valid until its short `AUTH_ACCESS_TOKEN_TTL_SECONDS` expiry even after logout revokes the refresh session.
+- **Opaque Refresh Sessions, Atomic Rotation & Family Revocation (Phase 3B-A)**: Refresh tokens are 256-bit CSPRNG opaque strings stored only as SHA-256 digests (`AuthSession.tokenHash`), scoped to an `HttpOnly`, `SameSite=Lax`, `Path=/api/v1/auth` cookie (`Secure=true` enforced in `production`). `AuthRepository.rotateRefreshSession` uses `SELECT ... FOR UPDATE` with database clock checks; any replay of a rotated/revoked token commits family-wide `AuthSession.revokedAt` revocation before rejecting with HTTP `401`.
+- **Origin Validation & Rate Limiting (Phase 3B-A)**: Cookie-authenticated `POST /api/v1/auth/refresh` and `/logout` validate `Origin`/`Referer` against explicit `AUTH_TRUSTED_ORIGINS` (never `*`), and `register`/`login`/`refresh` enforce process-local in-memory rate limits via `@nestjs/throttler` (non-distributed until Redis backing is added).
+- **Workspace Authorization Boundary**: Every future tenant endpoint must obtain identity from `@CurrentActor()` and verify `WorkspaceMember` permissions through `@flowforge/database`'s `WORKSPACE_PERMISSION_MATRIX`.
 
 ### 9.2 Secret Storage & Credential Isolation
 

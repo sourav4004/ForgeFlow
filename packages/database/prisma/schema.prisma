@@ -52,12 +52,33 @@ model User {
   id                String            @id @default(uuid())
   email             String            @unique
   name              String?
+  passwordHash      String?
   createdAt         DateTime          @default(now())
   updatedAt         DateTime          @updatedAt
   memberships       WorkspaceMember[]
   workflows         Workflow[]
   assignedApprovals ApprovalRequest[] @relation("AssignedApprovals")
   actionedApprovals ApprovalRequest[] @relation("ActionedApprovals")
+  authSessions      AuthSession[]
+}
+
+model AuthSession {
+  id                  String        @id @default(uuid())
+  userId              String
+  tokenHash           String        @unique
+  familyId            String
+  expiresAt           DateTime
+  revokedAt           DateTime?
+  replacedBySessionId String?       @unique
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+  user                User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  replacedBySession   AuthSession?  @relation("AuthSessionRotation", fields: [replacedBySessionId], references: [id], onDelete: SetNull)
+  replacesSession     AuthSession?  @relation("AuthSessionRotation")
+
+  @@index([userId])
+  @@index([familyId])
+  @@index([expiresAt])
 }
 
 model Workspace {
