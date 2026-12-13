@@ -13,9 +13,12 @@ import {
   validateWorkflowDescription,
   validateWorkflowDraftGraph,
   validateWorkflowName,
+  validateWorkspaceName,
+  validateWorkspaceSlug,
   ValidationFailedError,
   WorkflowRepository,
   WorkspaceRepository,
+  WorkspaceRole,
   type PrismaClient,
 } from '../src/index.js';
 import { toPrismaNullableJsonInput } from '../src/repositories/workflow-draft-validation.js';
@@ -298,8 +301,185 @@ describe('@flowforge/database - Repository Pagination, Draft Validation & Error 
           {} as unknown as { draftGraph: null },
         ),
       ).rejects.toThrow(ValidationFailedError);
+      await expect(
+        wfRepo.updateWorkflowDraft({ actorUserId: 'usr-1', workspaceId: 'ws-1' }, 'wf-1', {}),
+      ).rejects.toThrow(ValidationFailedError);
+      await expect(
+        wsRepo.createWorkspace({ actorUserId: 'usr-1' }, { name: '   ', slug: 'valid-slug' }),
+      ).rejects.toThrow(ValidationFailedError);
+      await expect(
+        wsRepo.createWorkspace({ actorUserId: 'usr-1' }, { name: 'Valid', slug: 'Invalid_Slug' }),
+      ).rejects.toThrow(ValidationFailedError);
 
       expect(dbTouched).toBe(false);
+    });
+  });
+
+  describe('Workspace Creation & Atomic Draft Update Offline Verification', () => {
+    it('validates workspace names and slugs consistently', () => {
+      expect(validateWorkspaceName('  Core Team  ')).toBe('Core Team');
+      expect(validateWorkspaceSlug('core-team-01')).toBe('core-team-01');
+
+      expect(() => validateWorkspaceName('Bad\nName')).toThrow(ValidationFailedError);
+      expect(() => validateWorkspaceName('a'.repeat(101))).toThrow(ValidationFailedError);
+      expect(() => validateWorkspaceSlug('ab')).toThrow(ValidationFailedError);
+      expect(() => validateWorkspaceSlug('Core')).toThrow(ValidationFailedError);
+      expect(() => validateWorkspaceSlug('bad--slug')).toThrow(ValidationFailedError);
+    });
+
+    it('creates workspace and OWNER membership atomically, blocks missing actor user, and maps slug conflicts', async () => {
+      const now = new Date('2026-12-12T10:00:00.000Z');
+      let memberRoleArg: unknown;
+
+      const txMock = {
+        user: {
+          findUnique: async () => ({ id: 'usr-1' }),
+        },
+        workspace: {
+          create: async (args: { data: { name: string; slug: string } }) => ({
+            id: 'ws-created',
+            name: args.data.name,
+            slug: args.data.slug,
+            createdAt: now,
+            updatedAt: now,
+          }),
+        },
+        workspaceMember: {
+          create: async (args: {
+            data: { workspaceId: string; userId: string; role: WorkspaceRole };
+          }) => {
+            memberRoleArg = args.data;
+            return { id: 'mem-1' };
+          },
+        },
+      };
+
+      const prismaSuccess = {
+        $transaction: async <T>(fn: (tx: typeof txMock) => Promise<T>) => fn(txMock),
+      } as unknown as PrismaClient;
+
+      const created = await new WorkspaceRepository(prismaSuccess).createWorkspace(
+        { actorUserId: 'usr-1' },
+        { name: '  Platform Org  ', slug: 'platform-org' },
+      );
+
+      expect(created).toEqual({
+        id: 'ws-created',
+        name: 'Platform Org',
+        slug: 'platform-org',
+        role: WorkspaceRole.OWNER,
+        createdAt: now,
+        updatedAt: now,
+      });
+      expect(memberRoleArg).toEqual({
+        workspaceId: 'ws-created',
+        userId: 'usr-1',
+        role: WorkspaceRole.OWNER,
+      });
+
+      const prismaMissingUser = {
+        $transaction: async <T>(
+          fn: (tx: { user: { findUnique: () => Promise<null> } }) => Promise<T>,
+        ) =>
+          fn({
+            user: {
+              findUnique: async () => null,
+            },
+          }),
+      } as unknown as PrismaClient;
+
+      await expect(
+        new WorkspaceRepository(prismaMissingUser).createWorkspace(
+          { actorUserId: 'usr-missing' },
+          { name: 'Platform Org', slug: 'platform-org' },
+        ),
+      ).rejects.toThrow(AccessDeniedError);
+
+      const prismaConflict = {
+        $transaction: async () => {
+          throw new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+            code: 'P2002',
+            clientVersion: '7.9.1',
+            meta: { target: ['slug'] },
+          });
+        },
+      } as unknown as PrismaClient;
+
+      await expect(
+        new WorkspaceRepository(prismaConflict).createWorkspace(
+          { actorUserId: 'usr-1' },
+          { name: 'Platform Org', slug: 'platform-org' },
+        ),
+      ).rejects.toThrow(ConflictError);
+    });
+
+    it('updates combined metadata and DbNull draftGraph atomically in WorkflowRepository.updateWorkflowDraft', async () => {
+      const now = new Date('2026-12-12T10:05:00.000Z');
+      let capturedData: Record<string, unknown> | undefined;
+
+      const prismaUpdateMock = {
+        $transaction: async <T>(
+          fn: (tx: {
+            workspaceMember: {
+              findUnique: () => Promise<{
+                id: string;
+                workspaceId: string;
+                userId: string;
+                role: WorkspaceRole;
+                createdAt: Date;
+                updatedAt: Date;
+              }>;
+            };
+            workflow: {
+              updateManyAndReturn: (args: {
+                data: Record<string, unknown>;
+              }) => Promise<Array<Record<string, unknown>>>;
+            };
+          }) => Promise<T>,
+        ) =>
+          fn({
+            workspaceMember: {
+              findUnique: async () => ({
+                id: 'mem-1',
+                workspaceId: 'ws-1',
+                userId: 'usr-1',
+                role: WorkspaceRole.ADMIN,
+                createdAt: now,
+                updatedAt: now,
+              }),
+            },
+            workflow: {
+              updateManyAndReturn: async (args) => {
+                capturedData = args.data;
+                return [
+                  {
+                    id: 'wf-1',
+                    workspaceId: 'ws-1',
+                    name: 'Updated Name',
+                    description: null,
+                    createdById: 'usr-owner',
+                    createdAt: now,
+                    updatedAt: now,
+                    draftGraph: null,
+                  },
+                ];
+              },
+            },
+          }),
+      } as unknown as PrismaClient;
+
+      const updated = await new WorkflowRepository(prismaUpdateMock).updateWorkflowDraft(
+        { actorUserId: 'usr-1', workspaceId: 'ws-1' },
+        'wf-1',
+        { name: 'Updated Name', description: null, draftGraph: null },
+      );
+
+      expect(capturedData).toEqual({
+        name: 'Updated Name',
+        description: null,
+        draftGraph: Prisma.DbNull,
+      });
+      expect(updated.draftGraph).toBeNull();
     });
   });
 });

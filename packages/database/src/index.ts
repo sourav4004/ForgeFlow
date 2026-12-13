@@ -42,7 +42,10 @@ export {
 
 export {
   WorkspaceRepository,
+  validateWorkspaceName,
+  validateWorkspaceSlug,
   type AccessibleWorkspaceSummary,
+  type CreateWorkspaceInput,
 } from './repositories/workspace.repository.js';
 
 export {
@@ -60,6 +63,7 @@ export {
   type CreateWorkflowDraftInput,
   type UpdateWorkflowMetadataInput,
   type UpdateWorkflowDraftGraphInput,
+  type UpdateWorkflowDraftInput,
 } from './repositories/workflow.repository.js';
 
 export {

@@ -23,9 +23,9 @@ The FlowForge AI architecture adheres to nine foundational engineering principle
 
 ---
 
-## 2. Current Implemented Architecture (Phase 3B-A Baseline)
+## 2. Current Implemented Architecture (Phase 3B-B Baseline)
 
-The repository implements Phase 1 Engineering Foundation, Phase 2A Shared Contracts & Node Configurations, Phase 2B Workflow Graph Core & DAG Publish-Readiness, Phase 2C PostgreSQL 17 Migrations & Repository Layer, Phase 3A Deterministic Linear Execution Runtime (`INPUT -> TRANSFORM -> OUTPUT`), and Phase 3B-A User Authentication, Refresh-Session Lifecycle & Trusted Actor Guard (`apps/api`). Distributed BullMQ/Redis queue consumers, branching DAG scheduling, LLM/MCP node execution, and workspace/workflow REST/SSE controllers remain deferred to Phase 3B-B+ and Phase 4.
+The repository implements Phase 1 Engineering Foundation, Phase 2A Shared Contracts & Node Configurations, Phase 2B Workflow Graph Core & DAG Publish-Readiness, Phase 2C PostgreSQL 17 Migrations & Repository Layer, Phase 3A Deterministic Linear Execution Runtime (`INPUT -> TRANSFORM -> OUTPUT`), Phase 3B-A User Authentication & Trusted Actor Guard, and Phase 3B-B Functional Backend APIs (`apps/api` workspace, workflow draft, publishing, and execution persistence endpoints). Distributed BullMQ/Redis outbox relay & queue consumers, branching DAG scheduling, LLM/MCP node execution, workspace invitations, approval HTTP endpoints, and SSE streams remain deferred to Phase 3C+ and Phase 4.
 
 ```mermaid
 flowchart LR
@@ -33,7 +33,7 @@ flowchart LR
         direction TB
         subgraph Apps["Applications (apps/)"]
             WEB["@flowforge/web<br/>Next.js 16.4.5<br/>Port 3000<br/>(Static Homepage)"]
-            API["@flowforge/api<br/>NestJS 12.3.2<br/>Port 4000<br/>(/api/v1/health & /api/v1/auth/*)"]
+            API["@flowforge/api<br/>NestJS 12.3.2<br/>Port 4000<br/>(/api/v1 Auth, Workspaces, Workflows, Executions)"]
             WORKER["@flowforge/worker<br/>Node.js 26 ESM<br/>(Phase 3A Linear Runtime + Demo CLI)"]
         end
 
@@ -57,7 +57,7 @@ flowchart LR
 ### 2.1 Implemented & Verified Components
 
 - **`apps/web`**: Next.js 16.4.5 App Router application with React 19.3.1. Serves a static homepage foundation on port 3000. Verified via Next.js Turbopack production builds, TypeScript checking, and ESLint.
-- **`apps/api`**: NestJS 12.3.2 application operating under NodeNext ESM on port 4000 with global prefix `api/v1`, exposing public `GET /api/v1/health` and Phase 3B-A authentication endpoints (`/api/v1/auth/register`, `/login`, `/refresh`, `/logout`, `/me`) with strict startup config validation, Argon2id (`@node-rs/argon2`) password hashing, HS256 access JWTs (`@nestjs/jwt`), opaque HttpOnly refresh cookies (`Path=/api/v1/auth`) with PostgreSQL `AuthSession` rotation and reuse family revocation, `Origin`/`Referer` validation + non-wildcard credentialed CORS, process-local in-memory `@nestjs/throttler`, `JwtAuthGuard`, `@CurrentActor()`, and `SanitizedHttpExceptionFilter`.
+- **`apps/api`**: NestJS 12.3.2 application operating under NodeNext ESM on port 4000 with global prefix `api/v1`, exposing public `GET /api/v1/health`, Phase 3B-A authentication endpoints (`/api/v1/auth/*`), and Phase 3B-B tenant-scoped REST APIs (`/api/v1/workspaces`, `/workflows`, `/publish`, `/versions`, `/executions`, `/executions/:executionId/events`) with strict Zod validation, `Idempotency-Key` execution deduplication (`HTTP 202` returning `PENDING` `Execution` + transactional `OutboxEvent` without synchronous worker execution), Argon2id password hashing, HS256 access JWTs, `Origin`/CORS allowlisting (including `Idempotency-Key`), `JwtAuthGuard`, `@CurrentActor()`, `WORKSPACE_PERMISSION_MATRIX` enforcement (`OWNER`/`ADMIN` mutating & starting executions, `MEMBER` read-only), and `SanitizedHttpExceptionFilter`.
 - **`apps/worker`**: Standalone Node.js 26 ESM worker implementing Phase 3A's `DeterministicWorkflowRunner` (`@flowforge/worker/runtime`), linear preflight graph planner (`planPhase3ALinearWorkflow`), pure `InputNodeExecutor`, declarative `TransformNodeExecutor` (`json_pick`, `json_set`, `template_string`, `math_op`), and `OutputNodeExecutor`, atomic C4A admission control, C4B per-node checkpoints, and a guarded local PostgreSQL demo CLI (`pnpm --filter @flowforge/worker demo` strictly targeting `FLOWFORGE_DEMO_DATABASE_URL` / `flowforge_dev`) alongside the `src/main.ts` process scaffold.
 - **`packages/contracts`**: Framework-independent shared contract package exporting health probes, authentication Zod schemas/DTOs (`RegisterRequestSchema`, `LoginRequestSchema`, `AuthTokenResponse`, `AuthUserDto`, `AuthenticatedActorDto`, `normalizeAuthEmail`), workflow graph/node config schemas, and configuration validation helpers.
 - **`packages/workflow-core`**: Standalone, framework-independent pure DAG analysis and static publish-readiness engine (`validateWorkflowPublishReadiness`, `analyzeWorkflowGraph`, etc.).
@@ -68,7 +68,7 @@ flowchart LR
 
 - **Queue / Cache & Relay Dispatch**: No Redis connection, BullMQ job producer/consumer, or automated outbox polling relay runs yet (`OutboxDeliveryRepository` provides persistence primitives only).
 - **General DAG Execution**: Only linear `INPUT -> TRANSFORM -> OUTPUT` graphs are executable in Phase 3A; `CONDITION` branching, joins, parallel scheduling, automatic node retries, durable `RUNNING` execution leases, `LLM`, `MCP_TOOL`, and `WAITING_FOR_APPROVAL` pause/resume remain deferred to Phase 3B+.
-- **Workflow / Workspace HTTP APIs & Deferred Auth Features**: REST endpoints for workspaces, workflows, executions, and SSE streaming remain deferred to Phase 3B-B+, as do password reset email delivery, email verification, OAuth/SSO, MFA, and Redis-backed distributed rate limiting (`@nestjs/throttler` currently runs process-local in memory).
+- **Workflow / Workspace HTTP APIs & Deferred Capabilities**: SSE execution event streaming, workspace invitations/member management, approval decision HTTP endpoints, password reset email delivery, email verification, OAuth/SSO, MFA, and Redis-backed distributed rate limiting (`@nestjs/throttler` currently runs process-local in memory) remain deferred to Phase 3C+ and Phase 4. `POST .../executions` persists `PENDING` `Execution` + `OutboxEvent` records awaiting future asynchronous outbox relay / worker dispatch.
 - **Frontend Canvas**: `apps/web` serves the static foundation page and does not yet call `apps/api`.
 
 ---
@@ -323,7 +323,7 @@ The architecture strictly distinguishes durable persistence from real-time event
 - **Short-Lived JWT Access Tokens & Stateless Revocation Limitation (Phase 3B-A)**: Access tokens are signed strictly with `HS256` (`sub`, `jti`, `iss`, `aud`, `exp`) and verified by `JwtAuthGuard` alongside live `User` row checks to populate `@CurrentActor()` (`actorUserId`, `email`, `name`, `tokenId`). Client-supplied user/workspace headers are never trusted. Because access tokens remain stateless, an already-issued access JWT stays valid until its short `AUTH_ACCESS_TOKEN_TTL_SECONDS` expiry even after logout revokes the refresh session.
 - **Opaque Refresh Sessions, Atomic Rotation & Family Revocation (Phase 3B-A)**: Refresh tokens are 256-bit CSPRNG opaque strings stored only as SHA-256 digests (`AuthSession.tokenHash`), scoped to an `HttpOnly`, `SameSite=Lax`, `Path=/api/v1/auth` cookie (`Secure=true` enforced in `production`). `AuthRepository.rotateRefreshSession` uses `SELECT ... FOR UPDATE` with database clock checks; any replay of a rotated/revoked token commits family-wide `AuthSession.revokedAt` revocation before rejecting with HTTP `401`.
 - **Origin Validation & Rate Limiting (Phase 3B-A)**: Cookie-authenticated `POST /api/v1/auth/refresh` and `/logout` validate `Origin`/`Referer` against explicit `AUTH_TRUSTED_ORIGINS` (never `*`), and `register`/`login`/`refresh` enforce process-local in-memory rate limits via `@nestjs/throttler` (non-distributed until Redis backing is added).
-- **Workspace Authorization Boundary**: Every future tenant endpoint must obtain identity from `@CurrentActor()` and verify `WorkspaceMember` permissions through `@flowforge/database`'s `WORKSPACE_PERMISSION_MATRIX`.
+- **Workspace Authorization Boundary (Phase 3B-B)**: Tenant endpoints (`/workspaces`, `/workflows`, `/publish`, `/versions`, `/executions`) derive actor identity strictly from `@CurrentActor()` (`JwtAuthGuard`) and enforce `WorkspaceMember` permissions through `@flowforge/database`'s `WORKSPACE_PERMISSION_MATRIX` (`OWNER`/`ADMIN` for draft mutations, publishing, and `execution:start`; `MEMBER` read-only; non-members/missing workspaces return `403` anti-enumeration errors).
 
 ### 9.2 Secret Storage & Credential Isolation
 

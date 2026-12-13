@@ -1,4 +1,12 @@
-import { type PrismaClient, type WorkspaceRole } from '../client.js';
+import {
+  containsControlCharacters,
+  WORKSPACE_NAME_MAX_LENGTH,
+  WORKSPACE_NAME_MIN_LENGTH,
+  WORKSPACE_SLUG_MAX_LENGTH,
+  WORKSPACE_SLUG_MIN_LENGTH,
+  WORKSPACE_SLUG_PATTERN,
+} from '@flowforge/contracts';
+import { WorkspaceRole, type PrismaClient } from '../client.js';
 import {
   assertValidActorContext,
   assertWorkspacePermission,
@@ -28,12 +36,146 @@ export interface AccessibleWorkspaceSummary {
   readonly updatedAt: Date;
 }
 
+export interface CreateWorkspaceInput {
+  readonly name: string;
+  readonly slug: string;
+}
+
+export function validateWorkspaceName(name: unknown): string {
+  if (typeof name !== 'string' || containsControlCharacters(name)) {
+    throw new ValidationFailedError('Invalid workspace name.', [
+      {
+        path: ['name'],
+        message: 'Workspace name must be a string without ASCII control characters.',
+      },
+    ]);
+  }
+
+  const trimmed = name.trim();
+  if (trimmed.length < WORKSPACE_NAME_MIN_LENGTH) {
+    throw new ValidationFailedError('Invalid workspace name.', [
+      {
+        path: ['name'],
+        message: 'Workspace name must not be empty.',
+      },
+    ]);
+  }
+
+  if (trimmed.length > WORKSPACE_NAME_MAX_LENGTH) {
+    throw new ValidationFailedError('Workspace name exceeds maximum length.', [
+      {
+        path: ['name'],
+        message: `Workspace name must not exceed ${WORKSPACE_NAME_MAX_LENGTH} characters.`,
+      },
+    ]);
+  }
+
+  return trimmed;
+}
+
+export function validateWorkspaceSlug(slug: unknown): string {
+  if (typeof slug !== 'string' || containsControlCharacters(slug)) {
+    throw new ValidationFailedError('Invalid workspace slug.', [
+      {
+        path: ['slug'],
+        message: 'Workspace slug must be a string without ASCII control characters.',
+      },
+    ]);
+  }
+
+  if (
+    slug.length < WORKSPACE_SLUG_MIN_LENGTH ||
+    slug.length > WORKSPACE_SLUG_MAX_LENGTH ||
+    !WORKSPACE_SLUG_PATTERN.test(slug)
+  ) {
+    throw new ValidationFailedError('Invalid workspace slug.', [
+      {
+        path: ['slug'],
+        message: `Workspace slug must be ${WORKSPACE_SLUG_MIN_LENGTH}..${WORKSPACE_SLUG_MAX_LENGTH} characters using lowercase letters, digits, and single internal hyphens.`,
+      },
+    ]);
+  }
+
+  return slug;
+}
+
 /**
- * Tenant-safe workspace read repository.
+ * Tenant-safe workspace repository.
  * Requires a verified TrustedActorContext supplied by the caller.
  */
 export class WorkspaceRepository {
   constructor(private readonly prisma: PrismaClient) {}
+
+  /**
+   * Atomically creates a workspace and assigns the verified actor as its initial OWNER.
+   */
+  public async createWorkspace(
+    actor: TrustedActorContext,
+    input: CreateWorkspaceInput,
+  ): Promise<AccessibleWorkspaceSummary> {
+    assertValidActorContext(actor);
+
+    if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+      throw new ValidationFailedError('Workspace creation payload must be an object.', [
+        {
+          path: [],
+          message: 'Workspace creation input must be a plain object.',
+        },
+      ]);
+    }
+
+    const name = validateWorkspaceName(input.name);
+    const slug = validateWorkspaceSlug(input.slug);
+
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const actorUser = await tx.user.findUnique({
+          where: { id: actor.actorUserId },
+          select: { id: true },
+        });
+
+        if (!actorUser) {
+          throw new AccessDeniedError('Workspace access denied.');
+        }
+
+        const workspace = await tx.workspace.create({
+          data: {
+            name,
+            slug,
+          },
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            createdAt: true,
+            updatedAt: true,
+          },
+        });
+
+        await tx.workspaceMember.create({
+          data: {
+            workspaceId: workspace.id,
+            userId: actor.actorUserId,
+            role: WorkspaceRole.OWNER,
+          },
+          select: { id: true },
+        });
+
+        return {
+          id: workspace.id,
+          name: workspace.name,
+          slug: workspace.slug,
+          role: WorkspaceRole.OWNER,
+          createdAt: workspace.createdAt,
+          updatedAt: workspace.updatedAt,
+        };
+      });
+    } catch (error) {
+      throw mapPrismaRepositoryError(error, {
+        conflictMessage: 'A workspace with this slug already exists.',
+      });
+    }
+  }
 
   /**
    * Lists accessible workspaces for the trusted actor with bounded deterministic cursor pagination.

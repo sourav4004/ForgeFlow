@@ -1,17 +1,44 @@
-import { Global, Module } from '@nestjs/common';
-import { AuthRepository } from '@flowforge/database';
+import { Global, Module, type Provider } from '@nestjs/common';
+import {
+  AuthRepository,
+  ExecutionEventRepository,
+  ExecutionRepository,
+  type PrismaClient,
+  WorkflowPublicationRepository,
+  WorkflowRepository,
+  WorkspaceRepository,
+} from '@flowforge/database';
 import { PrismaService } from './prisma.service.js';
+
+function createRepositoryProvider<TRepository>(
+  RepositoryClass: new (prisma: PrismaClient) => TRepository,
+): Provider<TRepository> {
+  return {
+    provide: RepositoryClass,
+    useFactory: (prismaService: PrismaService) => new RepositoryClass(prismaService.client),
+    inject: [PrismaService],
+  };
+}
 
 @Global()
 @Module({
   providers: [
     PrismaService,
-    {
-      provide: AuthRepository,
-      useFactory: (prismaService: PrismaService) => new AuthRepository(prismaService.client),
-      inject: [PrismaService],
-    },
+    createRepositoryProvider(AuthRepository),
+    createRepositoryProvider(WorkspaceRepository),
+    createRepositoryProvider(WorkflowRepository),
+    createRepositoryProvider(WorkflowPublicationRepository),
+    createRepositoryProvider(ExecutionRepository),
+    createRepositoryProvider(ExecutionEventRepository),
   ],
-  exports: [PrismaService, AuthRepository],
+  exports: [
+    PrismaService,
+    AuthRepository,
+    WorkspaceRepository,
+    WorkflowRepository,
+    WorkflowPublicationRepository,
+    ExecutionRepository,
+    ExecutionEventRepository,
+  ],
 })
 export class DatabaseModule {}

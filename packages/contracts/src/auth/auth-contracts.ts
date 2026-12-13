@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { containsControlCharacters } from '../common/string-guards.js';
 
 export const AUTH_EMAIL_MAX_LENGTH = 254;
 export const AUTH_PASSWORD_MIN_LENGTH = 12;
@@ -7,16 +8,6 @@ export const AUTH_NAME_MAX_LENGTH = 100;
 
 export const AUTH_PASSWORD_POLICY_DESCRIPTION =
   'Password must be 12-128 characters, contain no ASCII control characters, and include at least one uppercase letter, one lowercase letter, and one number or symbol.';
-
-function containsControlCharacters(value: string): boolean {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) {
-      return true;
-    }
-  }
-  return false;
-}
 
 /**
  * Canonical email normalization shared across registration and login.

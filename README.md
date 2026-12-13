@@ -2,12 +2,17 @@
 
 Multi-tenant workflow automation platform built in TypeScript, combining strict Zod graph contracts, static DAG publish-readiness verification, transactional PostgreSQL 17 persistence, and a deterministic worker runtime.
 
-## What Works Today (Phase 3A + Phase 3B-A)
+## What Works Today (Phase 3A + Phase 3B-A + Phase 3B-B)
 
 - **Authentication & Sessions (`@flowforge/api`, Phase 3B-A)**: Email/password registration (`POST /api/v1/auth/register`) with Argon2id hashing, credential verification (`POST /api/v1/auth/login`), short-lived `HS256` JWT access tokens, HttpOnly opaque refresh cookies (`Path=/api/v1/auth`) backed by PostgreSQL `AuthSession` rotation and reuse-triggered family revocation (`POST /api/v1/auth/refresh`, `POST /api/v1/auth/logout`), Origin/Referer validation with non-wildcard CORS, process-local in-memory rate limiting, and `GET /api/v1/auth/me` via `JwtAuthGuard` + `@CurrentActor()`.
-- **Tenant-Safe Persistence & Publishing (`@flowforge/database`)**: Workspace isolation, role-gated draft CRUD (`OWNER`/`ADMIN`/`MEMBER`), immutable `WorkflowVersion` snapshots, atomic `Execution` + `OutboxEvent` creation, leased outbox claiming, `ExecutionLifecycle` transitions, per-node checkpoints, and `ApprovalRequest` audit persistence.
+- **Functional Backend APIs (`@flowforge/api`, Phase 3B-B)**: Bearer-authenticated, workspace-scoped REST endpoints using `@flowforge/database` repositories:
+  - Workspaces: `POST /api/v1/workspaces`, `GET /api/v1/workspaces`, `GET /api/v1/workspaces/:workspaceId`
+  - Workflows & Immutable Versions: `POST /api/v1/workspaces/:workspaceId/workflows`, `GET /api/v1/workspaces/:workspaceId/workflows`, `GET /api/v1/workspaces/:workspaceId/workflows/:workflowId`, `PATCH /api/v1/workspaces/:workspaceId/workflows/:workflowId`, `POST /api/v1/workspaces/:workspaceId/workflows/:workflowId/publish`, `GET /api/v1/workspaces/:workspaceId/workflows/:workflowId/versions`, `GET /api/v1/workspaces/:workspaceId/workflows/:workflowId/versions/:versionId`
+  - Execution Initiation & History: `POST /api/v1/workspaces/:workspaceId/workflows/:workflowId/executions` (`Idempotency-Key` header required, returns HTTP `202` with `PENDING` `Execution` + transactional `OutboxEvent` awaiting future async worker dispatch), `GET /api/v1/workspaces/:workspaceId/workflows/:workflowId/executions`, `GET /api/v1/workspaces/:workspaceId/executions`, `GET /api/v1/workspaces/:workspaceId/executions/:executionId`, `GET /api/v1/workspaces/:workspaceId/executions/:executionId/events`
+  - Role matrix (`WORKSPACE_PERMISSION_MATRIX`): `OWNER` and `ADMIN` can mutate drafts, publish versions, and start executions (`execution:start`); `MEMBER` is read-only (`workspace:read`, `workflow:list`, `workflow:read`, `execution:read`). Non-members and missing workspace IDs fail closed with HTTP `403`.
+- **Tenant-Safe Persistence & Publishing (`@flowforge/database`)**: Workspace creation & isolation, role-gated draft CRUD (`OWNER`/`ADMIN`/`MEMBER`), immutable `WorkflowVersion` snapshots, atomic `Execution` + `OutboxEvent` creation, leased outbox claiming, `ExecutionLifecycle` transitions, per-node checkpoints, and `ApprovalRequest` audit persistence.
 - **Deterministic Linear Runtime (`@flowforge/worker/runtime`, Phase 3A)**: Preflights pinned `WorkflowVersion.definition` before `PENDING -> RUNNING` admission, enforces atomic single-winner execution admission, evaluates `INPUT` fields/defaults, declarative `TRANSFORM` rules (`json_pick`, `json_set`, `template_string`, `math_op`), and `OUTPUT` payload mappings, persists `NodeExecution` checkpoints and sequential `ExecutionEvent` history, and writes computed `Execution.output`.
-- **Deferred to Phase 3B-B+ & Phase 4**: Workspace/workflow/execution HTTP controllers, password reset emails, email verification, OAuth/SSO, MFA, general DAG branching/parallelism (`CONDITION`), join synchronization, BullMQ/Redis dispatch, durable `RUNNING` worker leases, LLM/MCP node execution, and approval pause/resume (`WAITING_FOR_APPROVAL`).
+- **Deferred to Phase 3C+ & Phase 4**: Asynchronous outbox relay / BullMQ+Redis dispatch (API execution creation leaves `Execution` and `OutboxEvent` in `PENDING`), workspace member invitations, SSE live streaming, password reset emails, email verification, OAuth/SSO, MFA, general DAG branching/parallelism (`CONDITION`), join synchronization, durable `RUNNING` worker leases, LLM/MCP node execution, approval HTTP endpoints / pause-resume (`WAITING_FOR_APPROVAL`), and visual React Flow UI.
 
 ## Architecture Overview
 
@@ -21,7 +26,7 @@ flowchart LR
     end
 
     subgraph Runtime["Apps"]
-        API["@flowforge/api<br/>NestJS 12 (Health & Auth API)"]
+        API["@flowforge/api<br/>NestJS 12 (Auth, Workspaces, Workflows, Executions)"]
         WRK["@flowforge/worker<br/>DeterministicWorkflowRunner & Demo CLI"]
         WEB["@flowforge/web<br/>Next.js 16 Scaffold"]
     end
@@ -126,7 +131,23 @@ pnpm --filter @flowforge/api build
 node apps/api/dist/main.js
 ```
 
-Once running on `http://localhost:4000/api/v1`, endpoints include `GET /api/v1/health`, `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, `POST /api/v1/auth/logout`, and `GET /api/v1/auth/me`. Stateless JWT access tokens remain valid until their short configured expiration even after logout revokes the refresh session.
+Once running on `http://localhost:4000/api/v1`, core endpoints include auth (`/auth/*`), workspaces (`/workspaces`), workflow drafts & immutable publishing (`/workspaces/:workspaceId/workflows/*`), and execution requests & event history (`/workspaces/:workspaceId/executions/*`). Stateless JWT access tokens remain valid until their short configured expiration even after logout revokes the refresh session.
+
+Example Phase 3B-B workflow flow (curl / JSON payloads):
+
+```text
+POST /api/v1/workspaces
+Headers: Authorization: Bearer <accessToken>
+Body:    { "name": "Core Engineering", "slug": "core-engineering" }
+201:     { "id": "<workspaceId>", "name": "Core Engineering", "slug": "core-engineering", "role": "OWNER", ... }
+
+POST /api/v1/workspaces/:workspaceId/workflows/:workflowId/executions
+Headers: Authorization: Bearer <accessToken>, Idempotency-Key: run-001
+Body:    { "workflowVersionId": "<versionId>", "input": { "repository": "flowforge/core", "changedFiles": 4 } }
+202:     { "idempotencyStatus": "created", "outboxEventId": "<outboxId>", "execution": { "id": "<executionId>", "status": "PENDING", ... } }
+```
+
+> **Note**: `POST .../executions` persists `Execution (PENDING)` + `OutboxEvent (PENDING)` atomically and returns `202 Accepted` without executing workflow nodes synchronously inside the HTTP request. Error responses return consistent sanitized JSON (`400`, `401`, `403`, `404`, `409`, `413`, `429`, `500`) without SQL or stack trace disclosure.
 
 ## Technologies Used
 

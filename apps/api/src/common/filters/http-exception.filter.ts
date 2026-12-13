@@ -36,6 +36,8 @@ function statusNameForCode(status: number): string {
       return 'Not Found';
     case HttpStatus.CONFLICT:
       return 'Conflict';
+    case HttpStatus.PAYLOAD_TOO_LARGE:
+      return 'Payload Too Large';
     case HttpStatus.TOO_MANY_REQUESTS:
       return 'Too Many Requests';
     default:
@@ -108,6 +110,26 @@ export class SanitizedHttpExceptionFilter implements ExceptionFilter {
       return;
     }
 
+    if (isBodyParserError(exception, 'entity.parse.failed', HttpStatus.BAD_REQUEST)) {
+      const body: SanitizedHttpErrorBody = {
+        statusCode: HttpStatus.BAD_REQUEST,
+        error: statusNameForCode(HttpStatus.BAD_REQUEST),
+        message: 'Malformed JSON request body.',
+      };
+      response.status(HttpStatus.BAD_REQUEST).json(body);
+      return;
+    }
+
+    if (isBodyParserError(exception, 'entity.too.large', HttpStatus.PAYLOAD_TOO_LARGE)) {
+      const body: SanitizedHttpErrorBody = {
+        statusCode: HttpStatus.PAYLOAD_TOO_LARGE,
+        error: statusNameForCode(HttpStatus.PAYLOAD_TOO_LARGE),
+        message: 'Request payload exceeds maximum allowed size.',
+      };
+      response.status(HttpStatus.PAYLOAD_TOO_LARGE).json(body);
+      return;
+    }
+
     const fallback: SanitizedHttpErrorBody = {
       statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
       error: 'Internal Server Error',
@@ -115,4 +137,16 @@ export class SanitizedHttpExceptionFilter implements ExceptionFilter {
     };
     response.status(HttpStatus.INTERNAL_SERVER_ERROR).json(fallback);
   }
+}
+
+function isBodyParserError(
+  exception: unknown,
+  expectedType: string,
+  expectedStatus: number,
+): boolean {
+  if (typeof exception !== 'object' || exception === null) {
+    return false;
+  }
+  const record = exception as { readonly type?: unknown; readonly status?: unknown };
+  return record.type === expectedType || record.status === expectedStatus;
 }

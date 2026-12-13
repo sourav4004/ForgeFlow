@@ -53,6 +53,12 @@ export interface UpdateWorkflowDraftGraphInput {
   readonly draftGraph: WorkflowGraph | null;
 }
 
+export interface UpdateWorkflowDraftInput {
+  readonly name?: string | undefined;
+  readonly description?: string | null | undefined;
+  readonly draftGraph?: WorkflowGraph | null | undefined;
+}
+
 const WORKFLOW_SUMMARY_SELECT = {
   id: true,
   workspaceId: true,
@@ -84,6 +90,91 @@ const WORKFLOW_DETAIL_SELECT = {
  */
 export class WorkflowRepository {
   constructor(private readonly prisma: PrismaClient) {}
+
+  /**
+   * Atomically updates any non-empty subset of workflow metadata and draftGraph
+   * scoped strictly to the actor's authorized workspace.
+   */
+  public async updateWorkflowDraft(
+    actor: WorkspaceScopedActorContext,
+    workflowId: string,
+    input: UpdateWorkflowDraftInput,
+  ): Promise<WorkflowDraftDetail> {
+    assertValidWorkspaceScopedActorContext(actor);
+    assertValidResourceId(workflowId, 'workflowId');
+
+    if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+      throw new ValidationFailedError('Workflow update payload must be an object.', [
+        {
+          path: [],
+          message: 'Workflow update input must be a plain object.',
+        },
+      ]);
+    }
+
+    if (
+      input.name === undefined &&
+      input.description === undefined &&
+      input.draftGraph === undefined
+    ) {
+      throw new ValidationFailedError('Workflow update payload must include at least one field.', [
+        {
+          path: [],
+          message: 'At least one of name, description, or draftGraph must be provided.',
+        },
+      ]);
+    }
+
+    const updateData: Prisma.WorkflowUpdateManyMutationInput = {
+      ...(input.name !== undefined ? { name: validateWorkflowName(input.name) } : {}),
+      ...(input.description !== undefined
+        ? { description: validateWorkflowDescription(input.description) }
+        : {}),
+      ...(input.draftGraph !== undefined
+        ? { draftGraph: toPrismaNullableJsonInput(validateWorkflowDraftGraph(input.draftGraph)) }
+        : {}),
+    };
+
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        await requireWorkspaceMembership(
+          tx,
+          actor.actorUserId,
+          actor.workspaceId,
+          'workflow:draft:update',
+        );
+
+        const allowedRoles = getAllowedRolesForPermission('workflow:draft:update');
+        const updated = await tx.workflow.updateManyAndReturn({
+          where: {
+            id: workflowId,
+            workspaceId: actor.workspaceId,
+            workspace: {
+              members: {
+                some: {
+                  userId: actor.actorUserId,
+                  role: { in: [...allowedRoles] },
+                },
+              },
+            },
+          },
+          data: updateData,
+          select: WORKFLOW_DETAIL_SELECT,
+        });
+
+        const updatedRow = updated[0];
+        if (!updatedRow) {
+          throw new ResourceNotFoundError('Workflow was not found.');
+        }
+
+        return updatedRow;
+      });
+    } catch (error) {
+      throw mapPrismaRepositoryError(error, {
+        notFoundMessage: 'Workflow was not found.',
+      });
+    }
+  }
 
   /**
    * Lists workflows belonging exclusively to the actor's authorized workspace

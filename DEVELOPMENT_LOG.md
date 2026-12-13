@@ -1343,6 +1343,52 @@ To maintain technical integrity and prevent false assumptions, verification evid
 - **Known Limitations**:
   - Access JWTs remain stateless until short expiration after logout; rate limiting (`@nestjs/throttler`) is process-local in memory (not distributed across instances); password reset, email verification, OAuth/SSO, MFA, and workspace/workflow endpoints remain deferred to Phase 3B-B+.
 
+### Milestone 3B-B — Functional Backend APIs (Workspaces, Workflows, Publishing, Execution Initiation & History)
+
+- **Date**: 2026-12-13
+- **Status**: `COMPLETED`
+- **Scope**: Expose authenticated, workspace-scoped REST APIs in `apps/api` under `/api/v1` backed strictly by `@flowforge/contracts` Zod schemas and `@flowforge/database` tenant-safe repositories for workspace creation/discovery, workflow draft CRUD, validation-backed immutable publishing, and mandatory `Idempotency-Key` asynchronous execution creation (`HTTP 202` leaving `PENDING` `Execution` + atomic `OutboxEvent`) and event history retrieval.
+- **Files Created**:
+  - `packages/contracts/src/common/string-guards.ts`
+  - `packages/contracts/src/api/api-pagination-contracts.ts`
+  - `packages/contracts/src/workspace/workspace-contracts.ts`
+  - `packages/contracts/src/workflow/workflow-api-contracts.ts`
+  - `packages/contracts/src/execution/execution-contracts.ts`
+  - `packages/contracts/test/api-contracts.spec.ts`
+  - `apps/api/src/common/serializers/domain-serializers.ts`
+  - `apps/api/src/workspaces/workspaces.service.ts`
+  - `apps/api/src/workspaces/workspaces.controller.ts`
+  - `apps/api/src/workspaces/workspaces.module.ts`
+  - `apps/api/src/workflows/workflows.service.ts`
+  - `apps/api/src/workflows/workflows.controller.ts`
+  - `apps/api/src/workflows/workflows.module.ts`
+  - `apps/api/src/executions/executions.service.ts`
+  - `apps/api/src/executions/executions.controller.ts`
+  - `apps/api/src/executions/executions.module.ts`
+  - `apps/api/test/tenant-api-unit.spec.ts`
+  - `apps/api/test/integration/tenant-api.spec.ts`
+- **Files Modified**:
+  - `packages/contracts/src/auth/auth-contracts.ts`
+  - `packages/contracts/src/index.ts`
+  - `packages/database/src/repositories/workspace.repository.ts`
+  - `packages/database/src/repositories/workflow.repository.ts`
+  - `packages/database/src/index.ts`
+  - `packages/database/test/repository-utils.spec.ts`
+  - `apps/api/src/app.bootstrap.ts`
+  - `apps/api/src/app.module.ts`
+  - `apps/api/src/common/filters/http-exception.filter.ts`
+  - `apps/api/src/common/pipes/zod-validation.pipe.ts`
+  - `apps/api/src/database/database.module.ts`
+  - `.github/workflows/ci.yml`
+  - `README.md`, `ARCHITECTURE.md`, `DEVELOPMENT_PLAN.md`, `DEVELOPMENT_LOG.md`, `CHANGELOG.md`
+- **Verification**: `[AGENT-LOCAL]`
+  - Offline quality gates (`format:check`, `lint:root`, `lint`, `typecheck`, `build`, `test --concurrency=1`) passed across monorepo (`1000` offline tests across `39` files).
+  - Live PostgreSQL 17 integration suites passed across two consecutive full runs without resets (`@flowforge/database` `8` files / `80` tests, `@flowforge/worker` `1` file / `4` tests, `@flowforge/api` `2` files / `8` tests; `92` tests across `11` files per run), followed by two additional consecutive `@flowforge/api` live runs (`2` files / `8` tests each) verifying the final `tenant-api.spec.ts` assertions and Phase 3A demo verification on `flowforge_dev` with zero residual rows in `flowforge_test`.
+- **Known Limitations**:
+  - `POST .../executions` persists `Execution (PENDING)` and `OutboxEvent (PENDING)` without synchronous worker dispatch or Redis/BullMQ queue relay.
+  - `execution:start` enforces `WORKSPACE_PERMISSION_MATRIX` allowing `OWNER` and `ADMIN` while denying `MEMBER` (`HTTP 403`).
+  - Workspace invitations/member management, SSE event streaming, and approval HTTP endpoints remain deferred.
+
 ---
 
 ## 4. Upcoming Work
