@@ -3,6 +3,7 @@ import {
   AuthRepository,
   ExecutionEventRepository,
   ExecutionRepository,
+  NodeExecutionRepository,
   type PrismaClient,
   WorkflowPublicationRepository,
   WorkflowRepository,
@@ -30,6 +31,7 @@ function createRepositoryProvider<TRepository>(
     createRepositoryProvider(WorkflowPublicationRepository),
     createRepositoryProvider(ExecutionRepository),
     createRepositoryProvider(ExecutionEventRepository),
+    createRepositoryProvider(NodeExecutionRepository),
   ],
   exports: [
     PrismaService,
@@ -39,6 +41,7 @@ function createRepositoryProvider<TRepository>(
     WorkflowPublicationRepository,
     ExecutionRepository,
     ExecutionEventRepository,
+    NodeExecutionRepository,
   ],
 })
 export class DatabaseModule {}

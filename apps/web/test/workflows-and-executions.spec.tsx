@@ -1,11 +1,12 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   AuthUserDto,
   CreateExecutionResponseDto,
   ExecutionDetailDto,
   ExecutionEventDto,
+  NodeExecutionSummaryDto,
   PublishWorkflowResponseDto,
   WorkflowDetailDto,
   WorkflowVersionDetailDto,
@@ -86,6 +87,10 @@ describe('Phase 3C Workflows, Immutable Versions & Executions', () => {
     vi.clearAllMocks();
     window.localStorage.clear();
     mockParams = {};
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('creates workflows and enforces MEMBER read-only restrictions on WorkflowsPage', async () => {
@@ -402,6 +407,13 @@ describe('Phase 3C Workflows, Immutable Versions & Executions', () => {
       if (url.endsWith(`/api/v1/workspaces/${WORKSPACE_ID}/executions/${EXECUTION_1_ID}`)) {
         return jsonResponse(200, executionDetail);
       }
+      if (url.includes(`/api/v1/workspaces/${WORKSPACE_ID}/executions/${EXECUTION_1_ID}/nodes`)) {
+        return jsonResponse(200, {
+          items: [],
+          nextCursor: null,
+          hasMore: false,
+        });
+      }
       if (url.includes(`/api/v1/workspaces/${WORKSPACE_ID}/executions/${EXECUTION_1_ID}/events`)) {
         return jsonResponse(200, {
           items: events,
@@ -426,7 +438,7 @@ describe('Phase 3C Workflows, Immutable Versions & Executions', () => {
       },
     ];
 
-    const { rerender } = render(
+    const { rerender, unmount } = render(
       <AuthProvider client={client}>
         <WorkspaceProvider>
           <ExecutionLaunchCard
@@ -485,8 +497,583 @@ describe('Phase 3C Workflows, Immutable Versions & Executions', () => {
       </AuthProvider>,
     );
 
-    expect(await screen.findByText('Awaiting Outbox Dispatch (PENDING)')).toBeInTheDocument();
-    expect(screen.getByText(/Asynchronous worker dispatch is not yet enabled/)).toBeInTheDocument();
+    expect(
+      await screen.findByText('Queued for Asynchronous Execution (PENDING)'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Waiting for the outbox relay and worker consumer/),
+    ).toBeInTheDocument();
+    expect(screen.getByText('No node checkpoints recorded yet')).toBeInTheDocument();
     expect(screen.getByText('#1 • EXECUTION_CREATED')).toBeInTheDocument();
+    unmount();
+  });
+
+  it('polls non-terminal executions PENDING -> RUNNING -> COMPLETED, displays node checkpoints and output, and stops at COMPLETED', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mockParams = { executionId: EXECUTION_1_ID };
+
+    const states: Array<{
+      detail: ExecutionDetailDto;
+      nodes: NodeExecutionSummaryDto[];
+      events: ExecutionEventDto[];
+    }> = [
+      {
+        detail: {
+          id: EXECUTION_1_ID,
+          workspaceId: WORKSPACE_ID,
+          workflowId: WORKFLOW_ID,
+          workflowVersionId: VERSION_1_ID,
+          triggerType: 'MANUAL',
+          status: 'PENDING',
+          input: { repoName: 'FlowForge', count: 3 },
+          output: null,
+          error: null,
+          startedAt: null,
+          completedAt: null,
+          createdAt: '2026-12-19T09:00:00.000Z',
+        },
+        nodes: [],
+        events: [],
+      },
+      {
+        detail: {
+          id: EXECUTION_1_ID,
+          workspaceId: WORKSPACE_ID,
+          workflowId: WORKFLOW_ID,
+          workflowVersionId: VERSION_1_ID,
+          triggerType: 'MANUAL',
+          status: 'RUNNING',
+          input: { repoName: 'FlowForge', count: 3 },
+          output: null,
+          error: null,
+          startedAt: '2026-12-19T09:00:01.000Z',
+          completedAt: null,
+          createdAt: '2026-12-19T09:00:00.000Z',
+        },
+        nodes: [
+          {
+            id: 'node-exec-1',
+            executionId: EXECUTION_1_ID,
+            nodeId: 'input-1',
+            nodeType: 'INPUT',
+            status: 'COMPLETED',
+            attempt: 1,
+            startedAt: '2026-12-19T09:00:01.100Z',
+            completedAt: '2026-12-19T09:00:01.200Z',
+            createdAt: '2026-12-19T09:00:01.100Z',
+            updatedAt: '2026-12-19T09:00:01.200Z',
+          },
+          {
+            id: 'node-exec-2',
+            executionId: EXECUTION_1_ID,
+            nodeId: 'transform-1',
+            nodeType: 'TRANSFORM',
+            status: 'RUNNING',
+            attempt: 1,
+            startedAt: '2026-12-19T09:00:01.300Z',
+            completedAt: null,
+            createdAt: '2026-12-19T09:00:01.300Z',
+            updatedAt: '2026-12-19T09:00:01.300Z',
+          },
+        ],
+        events: [
+          {
+            id: 'evt-1',
+            executionId: EXECUTION_1_ID,
+            sequence: 1,
+            type: 'EXECUTION_STARTED',
+            payload: {},
+            createdAt: '2026-12-19T09:00:01.000Z',
+          },
+        ],
+      },
+      {
+        detail: {
+          id: EXECUTION_1_ID,
+          workspaceId: WORKSPACE_ID,
+          workflowId: WORKFLOW_ID,
+          workflowVersionId: VERSION_1_ID,
+          triggerType: 'MANUAL',
+          status: 'COMPLETED',
+          input: { repoName: 'FlowForge', count: 3 },
+          output: { finalScore: 42 },
+          error: null,
+          startedAt: '2026-12-19T09:00:01.000Z',
+          completedAt: '2026-12-19T09:00:02.000Z',
+          createdAt: '2026-12-19T09:00:00.000Z',
+        },
+        nodes: [
+          {
+            id: 'node-exec-1',
+            executionId: EXECUTION_1_ID,
+            nodeId: 'input-1',
+            nodeType: 'INPUT',
+            status: 'COMPLETED',
+            attempt: 1,
+            startedAt: '2026-12-19T09:00:01.100Z',
+            completedAt: '2026-12-19T09:00:01.200Z',
+            createdAt: '2026-12-19T09:00:01.100Z',
+            updatedAt: '2026-12-19T09:00:01.200Z',
+          },
+          {
+            id: 'node-exec-2',
+            executionId: EXECUTION_1_ID,
+            nodeId: 'transform-1',
+            nodeType: 'TRANSFORM',
+            status: 'COMPLETED',
+            attempt: 1,
+            startedAt: '2026-12-19T09:00:01.300Z',
+            completedAt: '2026-12-19T09:00:01.500Z',
+            createdAt: '2026-12-19T09:00:01.300Z',
+            updatedAt: '2026-12-19T09:00:01.500Z',
+          },
+          {
+            id: 'node-exec-3',
+            executionId: EXECUTION_1_ID,
+            nodeId: 'output-1',
+            nodeType: 'OUTPUT',
+            status: 'COMPLETED',
+            attempt: 1,
+            startedAt: '2026-12-19T09:00:01.600Z',
+            completedAt: '2026-12-19T09:00:01.900Z',
+            createdAt: '2026-12-19T09:00:01.600Z',
+            updatedAt: '2026-12-19T09:00:01.900Z',
+          },
+        ],
+        events: [
+          {
+            id: 'evt-1',
+            executionId: EXECUTION_1_ID,
+            sequence: 1,
+            type: 'EXECUTION_STARTED',
+            payload: {},
+            createdAt: '2026-12-19T09:00:01.000Z',
+          },
+          {
+            id: 'evt-2',
+            executionId: EXECUTION_1_ID,
+            sequence: 2,
+            type: 'EXECUTION_COMPLETED',
+            payload: {},
+            createdAt: '2026-12-19T09:00:02.000Z',
+          },
+        ],
+      },
+    ];
+
+    let pollCount = 0;
+    const fetchMock = vi.fn<FetchLike>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/auth/refresh')) {
+        return jsonResponse(200, {
+          accessToken: 'jwt-valid',
+          tokenType: 'Bearer',
+          expiresInSeconds: 900,
+          user: USER_FIXTURE,
+        });
+      }
+      if (url.includes('/api/v1/workspaces?')) {
+        return jsonResponse(200, {
+          items: [makeWorkspace('OWNER')],
+          nextCursor: null,
+          hasMore: false,
+        });
+      }
+      if (url.endsWith(`/api/v1/workspaces/${WORKSPACE_ID}/executions/${EXECUTION_1_ID}`)) {
+        const snapshot = states[Math.min(pollCount, states.length - 1)]!;
+        pollCount += 1;
+        return jsonResponse(200, snapshot.detail);
+      }
+      if (url.includes(`/api/v1/workspaces/${WORKSPACE_ID}/executions/${EXECUTION_1_ID}/nodes`)) {
+        const snapshot = states[Math.max(0, Math.min(pollCount - 1, states.length - 1))]!;
+        return jsonResponse(200, {
+          items: snapshot.nodes,
+          nextCursor: null,
+          hasMore: false,
+        });
+      }
+      if (url.includes(`/api/v1/workspaces/${WORKSPACE_ID}/executions/${EXECUTION_1_ID}/events`)) {
+        const snapshot = states[Math.max(0, Math.min(pollCount - 1, states.length - 1))]!;
+        return jsonResponse(200, {
+          items: snapshot.events,
+          nextCursor: null,
+          hasMore: false,
+        });
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    });
+
+    const client = new FlowForgeApiClient({
+      baseUrl: 'http://api.test/api/v1',
+      fetchImpl: fetchMock,
+    });
+
+    const { unmount } = render(
+      <AuthProvider client={client}>
+        <WorkspaceProvider>
+          <ExecutionDetailPage />
+        </WorkspaceProvider>
+      </AuthProvider>,
+    );
+
+    expect(
+      await screen.findByText('Queued for Asynchronous Execution (PENDING)'),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_600);
+    });
+    expect(await screen.findByText('Workflow Execution Running (RUNNING)')).toBeInTheDocument();
+    expect(screen.getByText('input-1')).toBeInTheDocument();
+    expect(screen.getByText('transform-1')).toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_100);
+    });
+    expect(await screen.findByText('Execution Completed (COMPLETED)')).toBeInTheDocument();
+    expect(screen.getByText('output-1')).toBeInTheDocument();
+    expect(screen.getByText(/"finalScore": 42/)).toBeInTheDocument();
+    expect(screen.getByText('#2 • EXECUTION_COMPLETED')).toBeInTheDocument();
+
+    const callsAfterCompletion = pollCount;
+    expect(callsAfterCompletion).toBe(3);
+
+    // Terminal COMPLETED stops polling cleanly
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(pollCount).toBe(callsAfterCompletion);
+    unmount();
+  });
+
+  it('stops polling on FAILED execution, cleans up polling timers on unmount, and renders terminal reload cleanly', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mockParams = { executionId: EXECUTION_1_ID };
+
+    let phase: 'pending_then_fail' | 'stay_pending' | 'reload_completed' = 'pending_then_fail';
+    let detailFetchCount = 0;
+
+    const fetchMock = vi.fn<FetchLike>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/auth/refresh')) {
+        return jsonResponse(200, {
+          accessToken: 'jwt-valid',
+          tokenType: 'Bearer',
+          expiresInSeconds: 900,
+          user: USER_FIXTURE,
+        });
+      }
+      if (url.includes('/api/v1/workspaces?')) {
+        return jsonResponse(200, {
+          items: [makeWorkspace('OWNER')],
+          nextCursor: null,
+          hasMore: false,
+        });
+      }
+      if (url.endsWith(`/api/v1/workspaces/${WORKSPACE_ID}/executions/${EXECUTION_1_ID}`)) {
+        detailFetchCount += 1;
+        if (phase === 'reload_completed') {
+          return jsonResponse(200, {
+            id: EXECUTION_1_ID,
+            workspaceId: WORKSPACE_ID,
+            workflowId: WORKFLOW_ID,
+            workflowVersionId: VERSION_1_ID,
+            triggerType: 'MANUAL',
+            status: 'COMPLETED',
+            input: { value: 7 },
+            output: { multiplied: 70 },
+            error: null,
+            startedAt: '2026-12-19T09:05:00.000Z',
+            completedAt: '2026-12-19T09:05:01.000Z',
+            createdAt: '2026-12-19T09:04:59.000Z',
+          });
+        }
+        if (phase === 'pending_then_fail' && detailFetchCount >= 2) {
+          return jsonResponse(200, {
+            id: EXECUTION_1_ID,
+            workspaceId: WORKSPACE_ID,
+            workflowId: WORKFLOW_ID,
+            workflowVersionId: VERSION_1_ID,
+            triggerType: 'MANUAL',
+            status: 'FAILED',
+            input: { divisor: 0 },
+            output: null,
+            error: { code: 'TRANSFORM_EXECUTION_FAILED', message: 'Division by zero' },
+            startedAt: '2026-12-19T09:05:00.000Z',
+            completedAt: '2026-12-19T09:05:01.000Z',
+            createdAt: '2026-12-19T09:04:59.000Z',
+          });
+        }
+        return jsonResponse(200, {
+          id: EXECUTION_1_ID,
+          workspaceId: WORKSPACE_ID,
+          workflowId: WORKFLOW_ID,
+          workflowVersionId: VERSION_1_ID,
+          triggerType: 'MANUAL',
+          status: 'PENDING',
+          input: { divisor: 0 },
+          output: null,
+          error: null,
+          startedAt: null,
+          completedAt: null,
+          createdAt: '2026-12-19T09:04:59.000Z',
+        });
+      }
+      if (url.includes(`/api/v1/workspaces/${WORKSPACE_ID}/executions/${EXECUTION_1_ID}/nodes`)) {
+        return jsonResponse(200, {
+          items:
+            phase === 'reload_completed'
+              ? [
+                  {
+                    id: 'node-reloaded',
+                    executionId: EXECUTION_1_ID,
+                    nodeId: 'output-1',
+                    nodeType: 'OUTPUT',
+                    status: 'COMPLETED',
+                    attempt: 1,
+                    startedAt: '2026-12-19T09:05:00.500Z',
+                    completedAt: '2026-12-19T09:05:01.000Z',
+                    createdAt: '2026-12-19T09:05:00.500Z',
+                    updatedAt: '2026-12-19T09:05:01.000Z',
+                  },
+                ]
+              : [],
+          nextCursor: null,
+          hasMore: false,
+        });
+      }
+      if (url.includes(`/api/v1/workspaces/${WORKSPACE_ID}/executions/${EXECUTION_1_ID}/events`)) {
+        return jsonResponse(200, { items: [], nextCursor: null, hasMore: false });
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    });
+
+    const client = new FlowForgeApiClient({
+      baseUrl: 'http://api.test/api/v1',
+      fetchImpl: fetchMock,
+    });
+
+    const first = render(
+      <AuthProvider client={client}>
+        <WorkspaceProvider>
+          <ExecutionDetailPage />
+        </WorkspaceProvider>
+      </AuthProvider>,
+    );
+
+    expect(
+      await screen.findByText('Queued for Asynchronous Execution (PENDING)'),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_600);
+    });
+    expect(await screen.findByText('Execution Failed (FAILED)')).toBeInTheDocument();
+    expect(screen.getByText(/TRANSFORM_EXECUTION_FAILED/)).toBeInTheDocument();
+
+    const failedPollCount = detailFetchCount;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(detailFetchCount).toBe(failedPollCount);
+    first.unmount();
+
+    // Verify active PENDING poll timer clears immediately on unmount
+    phase = 'stay_pending';
+    detailFetchCount = 0;
+    const second = render(
+      <AuthProvider client={client}>
+        <WorkspaceProvider>
+          <ExecutionDetailPage />
+        </WorkspaceProvider>
+      </AuthProvider>,
+    );
+    expect(
+      await screen.findByText('Queued for Asynchronous Execution (PENDING)'),
+    ).toBeInTheDocument();
+    const countBeforeUnmount = detailFetchCount;
+    second.unmount();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(detailFetchCount).toBe(countBeforeUnmount);
+
+    // Fresh page load reconstructs terminal COMPLETED state cleanly with 0 background polls
+    phase = 'reload_completed';
+    detailFetchCount = 0;
+    const third = render(
+      <AuthProvider client={client}>
+        <WorkspaceProvider>
+          <ExecutionDetailPage />
+        </WorkspaceProvider>
+      </AuthProvider>,
+    );
+    expect(await screen.findByText('Execution Completed (COMPLETED)')).toBeInTheDocument();
+    expect(screen.getByText(/"multiplied": 70/)).toBeInTheDocument();
+    expect(screen.getByText('output-1')).toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(detailFetchCount).toBe(1);
+    third.unmount();
+  });
+
+  it('coordinates overlapping auto-poll and manual refresh without concurrent GETs and preserves expanded event pagination', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mockParams = { executionId: EXECUTION_1_ID };
+
+    let inFlightGets = 0;
+    let maxConcurrentGets = 0;
+    let detailCallCount = 0;
+    let releaseDeferredPoll: (() => void) | null = null;
+    let deferNextDetailPoll = false;
+    let eventsCursorCalls: Array<string | null> = [];
+
+    const makeEvent = (seq: number): ExecutionEventDto => ({
+      id: `evt-${seq}`,
+      executionId: EXECUTION_1_ID,
+      sequence: seq,
+      type: seq === 1 ? 'EXECUTION_STARTED' : 'NODE_ATTEMPT_COMPLETED',
+      payload: { seq },
+      createdAt: '2026-12-19T09:10:00.000Z',
+    });
+
+    const fetchMock = vi.fn<FetchLike>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/auth/refresh')) {
+        return jsonResponse(200, {
+          accessToken: 'jwt-valid',
+          tokenType: 'Bearer',
+          expiresInSeconds: 900,
+          user: USER_FIXTURE,
+        });
+      }
+      if (url.includes('/api/v1/workspaces?')) {
+        return jsonResponse(200, {
+          items: [makeWorkspace('OWNER')],
+          nextCursor: null,
+          hasMore: false,
+        });
+      }
+      if (url.endsWith(`/api/v1/workspaces/${WORKSPACE_ID}/executions/${EXECUTION_1_ID}`)) {
+        detailCallCount += 1;
+        inFlightGets += 1;
+        maxConcurrentGets = Math.max(maxConcurrentGets, inFlightGets);
+        try {
+          if (deferNextDetailPoll) {
+            deferNextDetailPoll = false;
+            await new Promise<void>((resolve) => {
+              releaseDeferredPoll = resolve;
+            });
+          }
+          return jsonResponse(200, {
+            id: EXECUTION_1_ID,
+            workspaceId: WORKSPACE_ID,
+            workflowId: WORKFLOW_ID,
+            workflowVersionId: VERSION_1_ID,
+            triggerType: 'MANUAL',
+            status: 'RUNNING',
+            input: { step: 1 },
+            output: null,
+            error: null,
+            startedAt: '2026-12-19T09:10:00.000Z',
+            completedAt: null,
+            createdAt: '2026-12-19T09:09:59.000Z',
+          });
+        } finally {
+          inFlightGets -= 1;
+        }
+      }
+      if (url.includes(`/api/v1/workspaces/${WORKSPACE_ID}/executions/${EXECUTION_1_ID}/nodes`)) {
+        return jsonResponse(200, { items: [], nextCursor: null, hasMore: false });
+      }
+      if (url.includes(`/api/v1/workspaces/${WORKSPACE_ID}/executions/${EXECUTION_1_ID}/events`)) {
+        const parsedUrl = new URL(url);
+        const cursor = parsedUrl.searchParams.get('cursor');
+        eventsCursorCalls.push(cursor);
+        if (cursor === 'evt-1') {
+          return jsonResponse(200, {
+            items: [makeEvent(2)],
+            nextCursor: 'evt-2',
+            hasMore: true,
+          });
+        }
+        return jsonResponse(200, {
+          items: [makeEvent(1)],
+          nextCursor: 'evt-1',
+          hasMore: true,
+        });
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    });
+
+    const client = new FlowForgeApiClient({
+      baseUrl: 'http://api.test/api/v1',
+      fetchImpl: fetchMock,
+    });
+
+    const view = render(
+      <AuthProvider client={client}>
+        <WorkspaceProvider>
+          <ExecutionDetailPage />
+        </WorkspaceProvider>
+      </AuthProvider>,
+    );
+
+    expect(await screen.findByText('Workflow Execution Running (RUNNING)')).toBeInTheDocument();
+    expect(screen.getByText('#1 • EXECUTION_STARTED')).toBeInTheDocument();
+
+    // Load page 2 of events -> expands event list (must not be wiped by auto-polling)
+    const loadMoreBtn = screen.getByRole('button', { name: 'Load more events' });
+    await act(async () => {
+      loadMoreBtn.click();
+    });
+    expect(await screen.findByText('#2 • NODE_ATTEMPT_COMPLETED')).toBeInTheDocument();
+
+    // Hold next auto-poll open, then trigger manual refresh while poll is still in flight
+    deferNextDetailPoll = true;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_600);
+    });
+    expect(releaseDeferredPoll).not.toBeNull();
+    const callsWhilePollBlocked = detailCallCount;
+
+    const refreshBtn = screen.getByRole('button', { name: 'Refresh Status & Events' });
+    await act(async () => {
+      refreshBtn.click();
+    });
+    // Must NOT start a concurrent overlapping GET while poll is in flight
+    expect(maxConcurrentGets).toBe(1);
+    expect(detailCallCount).toBe(callsWhilePollBlocked);
+
+    // Release blocked auto-poll -> queued manual refresh executes sequentially afterward
+    eventsCursorCalls = [];
+    await act(async () => {
+      releaseDeferredPoll!();
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    await waitFor(() => {
+      expect(detailCallCount).toBe(callsWhilePollBlocked + 1);
+    });
+    expect(maxConcurrentGets).toBe(1);
+    // Manual refresh reset cleanly to page 1 (cursor = null)
+    expect(eventsCursorCalls).toEqual([null]);
+
+    // Load page 2 again, then run an auto-poll tick and verify #2 is preserved
+    await act(async () => {
+      screen.getByRole('button', { name: 'Load more events' }).click();
+    });
+    expect(await screen.findByText('#2 • NODE_ATTEMPT_COMPLETED')).toBeInTheDocument();
+    eventsCursorCalls = [];
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_600);
+    });
+    // Expanded list with hasMore=true must NOT reset to page 1 during auto-poll
+    expect(screen.getByText('#1 • EXECUTION_STARTED')).toBeInTheDocument();
+    expect(screen.getByText('#2 • NODE_ATTEMPT_COMPLETED')).toBeInTheDocument();
+    expect(eventsCursorCalls).toEqual([]);
+    view.unmount();
   });
 });

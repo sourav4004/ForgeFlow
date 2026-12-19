@@ -24,6 +24,7 @@ import {
   type PaginationOptions,
 } from '../repositories/pagination.js';
 import {
+  EXECUTION_LEASE_RECLAIMED_EVENT_TYPE,
   type ExecutionEventRecord,
   type ExecutionLifecycleEventType,
   type SanitizedExecutionFailureSummary,
@@ -34,7 +35,10 @@ import { validatePublishedNodeId } from './node-execution-validation.js';
 export const EXECUTION_EVENT_PAYLOAD_VERSION = 1 as const;
 
 export type AnyExecutionEventType =
-  ExecutionLifecycleEventType | NodeExecutionEventType | ApprovalEventType;
+  | ExecutionLifecycleEventType
+  | typeof EXECUTION_LEASE_RECLAIMED_EVENT_TYPE
+  | NodeExecutionEventType
+  | ApprovalEventType;
 
 const EXECUTION_EVENT_SELECT = {
   id: true,
@@ -57,6 +61,14 @@ export interface BuildExecutionLifecycleEventPayloadInput {
   readonly workflowVersionId: string;
   readonly hasOutput?: boolean;
   readonly error?: SanitizedExecutionFailureSummary;
+}
+
+export interface BuildExecutionLeaseReclaimedEventPayloadInput {
+  readonly workerId: string;
+  readonly previousLeaseOwner: string | null;
+  readonly workflowId: string;
+  readonly workflowVersionId: string;
+  readonly leaseExpiresAt: string;
 }
 
 export interface BuildNodeAttemptEventPayloadInput {
@@ -103,6 +115,19 @@ export function buildExecutionLifecycleEventPayload(
     workflowVersionId: input.workflowVersionId,
     ...(input.hasOutput !== undefined ? { hasOutput: input.hasOutput } : {}),
     ...(input.error !== undefined ? { error: input.error } : {}),
+  } as unknown as Prisma.InputJsonObject;
+}
+
+export function buildExecutionLeaseReclaimedEventPayload(
+  input: BuildExecutionLeaseReclaimedEventPayloadInput,
+): Prisma.InputJsonObject {
+  return {
+    schemaVersion: EXECUTION_EVENT_PAYLOAD_VERSION,
+    workerId: input.workerId,
+    previousLeaseOwner: input.previousLeaseOwner,
+    workflowId: input.workflowId,
+    workflowVersionId: input.workflowVersionId,
+    leaseExpiresAt: input.leaseExpiresAt,
   } as unknown as Prisma.InputJsonObject;
 }
 

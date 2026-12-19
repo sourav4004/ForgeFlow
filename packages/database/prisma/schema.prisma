@@ -147,6 +147,9 @@ model Execution {
   input             Json?
   output            Json?
   error             Json?
+  leaseOwner        String?
+  leaseToken        String?
+  leaseExpiresAt    DateTime?
   startedAt         DateTime?
   completedAt       DateTime?
   createdAt         DateTime          @default(now())
@@ -159,6 +162,7 @@ model Execution {
   approvalRequests  ApprovalRequest[]
 
   @@index([workspaceId, status])
+  @@index([status, leaseExpiresAt])
   @@index([workflowId])
   @@index([workflowVersionId])
 }

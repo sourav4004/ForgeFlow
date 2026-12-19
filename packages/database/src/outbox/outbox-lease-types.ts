@@ -44,6 +44,7 @@ export interface ClaimDueOutboxEventsInput {
   readonly batchSize?: number;
   readonly leaseDurationMs?: number;
   readonly maxAttempts?: number;
+  readonly eventTypes?: readonly string[];
 }
 
 export interface OutboxDeliveryRecord {
@@ -166,6 +167,46 @@ export function validateLeaseToken(leaseToken: unknown): string {
   }
 
   return leaseToken;
+}
+
+export const MAX_CLAIM_EVENT_TYPES = 20;
+export const OUTBOX_EVENT_TYPE_PATTERN = /^[A-Z0-9_.:-]{1,100}$/;
+
+export function validateClaimEventTypes(eventTypes: unknown): readonly string[] | undefined {
+  if (eventTypes === undefined) {
+    return undefined;
+  }
+
+  if (
+    !Array.isArray(eventTypes) ||
+    eventTypes.length === 0 ||
+    eventTypes.length > MAX_CLAIM_EVENT_TYPES
+  ) {
+    throw new ValidationFailedError('Invalid eventTypes filter.', [
+      {
+        path: ['eventTypes'],
+        message: `eventTypes must be a non-empty array of at most ${MAX_CLAIM_EVENT_TYPES} event type names.`,
+      },
+    ]);
+  }
+
+  const normalized: string[] = [];
+  for (let i = 0; i < eventTypes.length; i += 1) {
+    const value = eventTypes[i];
+    if (typeof value !== 'string' || !OUTBOX_EVENT_TYPE_PATTERN.test(value)) {
+      throw new ValidationFailedError('Invalid eventType entry.', [
+        {
+          path: ['eventTypes', i],
+          message: 'Each eventType must be 1..100 characters matching [A-Z0-9_.:-].',
+        },
+      ]);
+    }
+    if (!normalized.includes(value)) {
+      normalized.push(value);
+    }
+  }
+
+  return normalized;
 }
 
 /**

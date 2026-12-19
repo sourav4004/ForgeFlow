@@ -12,6 +12,8 @@ import type {
   ExecutionListQueryDto,
   ExecutionListResponseDto,
   LoginRequestDto,
+  NodeExecutionListQueryDto,
+  NodeExecutionListResponseDto,
   PublishWorkflowResponseDto,
   RegisterRequestDto,
   UpdateWorkflowRequestDto,
@@ -404,6 +406,25 @@ export class FlowForgeApiClient {
     });
     return this.request<ExecutionEventListResponseDto>(
       `/workspaces/${encodeURIComponent(workspaceId)}/executions/${encodeURIComponent(executionId)}/events${qs}`,
+      {
+        method: 'GET',
+        authMode: 'bearer',
+      },
+    );
+  }
+
+  public listExecutionNodes(
+    workspaceId: string,
+    executionId: string,
+    query: NodeExecutionListQueryDto = {},
+  ): Promise<NodeExecutionListResponseDto> {
+    const qs = buildQueryString({
+      limit: query.limit,
+      cursor: query.cursor,
+      status: query.status,
+    });
+    return this.request<NodeExecutionListResponseDto>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/executions/${encodeURIComponent(executionId)}/nodes${qs}`,
       {
         method: 'GET',
         authMode: 'bearer',

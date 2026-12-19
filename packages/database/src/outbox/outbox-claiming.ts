@@ -7,6 +7,7 @@ export interface ClaimDueOutboxEventsTxParams {
   readonly batchSize: number;
   readonly leaseDurationMs: number;
   readonly maxAttempts: number;
+  readonly eventTypes?: readonly string[];
 }
 
 export interface ClaimDueOutboxEventsTxResult {
@@ -58,6 +59,11 @@ export async function claimDueOutboxEventsTx(
   tx: PrismaClientOrTransaction,
   params: ClaimDueOutboxEventsTxParams,
 ): Promise<ClaimDueOutboxEventsTxResult> {
+  const eventTypeFilterClause =
+    params.eventTypes && params.eventTypes.length > 0
+      ? Prisma.sql`AND "eventType" IN (${Prisma.join(params.eventTypes)})`
+      : Prisma.empty;
+
   const exhaustedRows = await tx.$queryRaw<Array<{ readonly id: string }>>(Prisma.sql`
     WITH expired_exhausted AS (
       SELECT "id"
@@ -66,6 +72,7 @@ export async function claimDueOutboxEventsTx(
         AND "leaseExpiresAt" IS NOT NULL
         AND "leaseExpiresAt" <= NOW()
         AND ("retryCount" + 1) >= ${params.maxAttempts}::int
+        ${eventTypeFilterClause}
       ORDER BY "leaseExpiresAt" ASC, "createdAt" ASC, "id" ASC
       FOR UPDATE SKIP LOCKED
       LIMIT ${params.batchSize}::int
@@ -105,6 +112,7 @@ export async function claimDueOutboxEventsTx(
           AND ("retryCount" + 1) < ${params.maxAttempts}::int
         )
       )
+      ${eventTypeFilterClause}
       ORDER BY
         COALESCE("nextRetryAt", "createdAt") ASC,
         "createdAt" ASC,

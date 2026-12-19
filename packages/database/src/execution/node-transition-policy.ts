@@ -4,6 +4,7 @@ import { type NodeExecutionEventType } from './node-execution-types.js';
 
 export type NodeExecutionConflictReason =
   | 'EXECUTION_NOT_RUNNING'
+  | 'LEASE_CONFLICT'
   | 'STALE_ATTEMPT'
   | 'INVALID_ATTEMPT'
   | 'ALREADY_RUNNING'

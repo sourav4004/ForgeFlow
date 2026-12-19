@@ -1446,13 +1446,67 @@ To maintain technical integrity and prevent false assumptions, verification evid
   - Execution requests submit mandatory `Idempotency-Key` headers, handle `HTTP 202`, and honestly render `PENDING` awaiting-outbox-dispatch notices without simulated execution progress until async BullMQ/Redis outbox dispatch is added.
   - Full React Flow (`@xyflow/react`) 7-node canvas, SSE live streaming, approval decision UI, workspace invitations, and live Chrome E2E verification remain unverified in Chrome / deferred to Phase 3D+ and Phase 4.
 
+### Milestone 3D-A — Reliable Asynchronous Execution Engine (Outbox Relay, BullMQ/Redis, Lease Recovery & UI Polling)
+
+- **Date**: 2026-12-19
+- **Status**: `COMPLETED` (Live API + Worker Cross-Process E2E Verified; Interactive Chrome UI Skipped — `DevToolsActivePort` Absent)
+- **Scope**: Implement the asynchronous execution pipeline connecting PostgreSQL transactional outbox rows (`OutboxEvent`), Redis `7.4` / BullMQ, `apps/worker` (`ExecutionOutboxRelay`, `ExecutionQueueWorker`, `FlowForgeWorkerService`, checkpoint-aware lease recovery), `apps/api` (`GET .../executions/:executionId/nodes`), and `apps/web` bounded execution polling + `Node Checkpoints` view without altering `POST .../executions`'s outbox-only atomicity.
+- **Files Created**:
+  - `apps/worker/.env.example`
+  - `apps/worker/src/config/worker-config.ts`
+  - `apps/worker/src/queue/execution-queue-contracts.ts`
+  - `apps/worker/src/queue/redis-test-safety.ts`
+  - `apps/worker/src/relay/outbox-relay.ts`
+  - `apps/worker/src/consumer/execution-job-processor.ts`
+  - `apps/worker/src/worker-service.ts`
+  - `apps/worker/test/async-execution-pipeline.spec.ts`
+  - `apps/worker/test/integration/async-outbox-bullmq.spec.ts`
+  - `packages/database/prisma/migrations/20261219000000_add_execution_lease_fields/migration.sql`
+- **Files Modified**:
+  - `docker-compose.yml` (`redis:7.4-alpine`, `127.0.0.1:6379`, `--appendonly yes --maxmemory-policy noeviction`), `pnpm-workspace.yaml`, `pnpm-lock.yaml`, `.github/workflows/ci.yml`
+  - `packages/contracts/src/execution/execution-contracts.ts`, `packages/contracts/src/index.ts`, `packages/contracts/test/api-contracts.spec.ts`
+  - `packages/database/prisma/schema.prisma`, `packages/database/src/index.ts`, `packages/database/src/outbox/*`, `packages/database/src/execution/*`
+  - `packages/database/test/outbox-delivery.spec.ts`, `execution-lifecycle.spec.ts`, `test/integration/outbox-delivery-lifecycle.spec.ts`, `test/integration/execution-lifecycle-history.spec.ts`
+  - `apps/api/src/database/database.module.ts`, `src/common/serializers/domain-serializers.ts`, `src/executions/*`, `test/tenant-api-unit.spec.ts`, `test/integration/tenant-api.spec.ts`
+  - `apps/worker/package.json`, `src/main.ts`, `src/runtime/runtime-types.ts`, `src/runtime/deterministic-workflow-runner.ts`, `src/runtime/index.ts`, `test/worker-process.spec.ts`
+  - `apps/web/src/lib/api-client.ts`, `src/app/app/executions/page.tsx`, `src/app/app/executions/[executionId]/page.tsx`, `test/workflows-and-executions.spec.tsx`
+  - `README.md`, `ARCHITECTURE.md`, `TECHNICAL_DECISIONS.md`, `DEVELOPMENT_PLAN.md`, `DEVELOPMENT_LOG.md`, `CHANGELOG.md`
+- **Verification**: `[AGENT-LOCAL]`
+  - Offline checks passed across 44 files / 1,027 tests (`@flowforge/contracts` 14 files / 449 tests; `@flowforge/workflow-core` 7 files / 389 tests; `@flowforge/database` 11 files / 134 tests; `@flowforge/api` 4 files / 16 tests; `@flowforge/worker` 4 files / 24 tests; `@flowforge/web` 4 files / 15 tests).
+  - Live integration suites verified across two consecutive runs against PostgreSQL `17` (`flowforge_test`) and Redis `7.4` (`redis://127.0.0.1:6379/1`, isolated from dev DB `/0`): `@flowforge/database` 8 files / 82 tests, `@flowforge/worker` 2 files / 7 tests, `@flowforge/api` 2 files / 8 tests (97 distinct live tests total).
+  - Live compiled multi-process verification (`node apps/api/dist/main.js` + `node apps/worker/dist/main.js`) passed end-to-end against `flowforge_test` + Redis `/1` (`register -> workspace -> workflow -> publish -> POST .../executions (202 PENDING) -> OutboxRelay -> BullMQ -> Worker -> COMPLETED + 3 NodeExecutions + 8 ExecutionEvents + Outbox PROCESSED`).
+- **Known Limitations**:
+  - Execution runtime executes linear `INPUT -> TRANSFORM -> OUTPUT` workflows; `CONDITION` branching, parallel/join DAG scheduling, per-node retry policies, `LLM`, `MCP_TOOL`, and `WAITING_FOR_APPROVAL` pause/resume remain deferred to Phase 3D-B+ / Phase 4.
+  - UI live updates use bounded backoff polling against `/executions/:id`, `/nodes`, and `/events` rather than Redis Pub/Sub SSE streaming; interactive Chrome E2E browser testing remains unverified due to absent Chrome `DevToolsActivePort`.
+
+### Milestone 3D-A Reliability Hardening — Execution Lease Fencing, Heartbeat Renewal & Polling Coordination
+
+- **Date**: 2026-12-19
+- **Status**: `COMPLETED` (All Offline, Double Live PostgreSQL/Redis & Cross-Process E2E Suites Passed; Interactive Chrome UI Skipped — `DevToolsActivePort` Absent)
+- **Scope**: Remediate the stale-worker execution lease-fencing gap and related reliability findings from the Phase 3D-A Final Reliability and Security Audit without redesigning the queue architecture or starting Phase 3D-B.
+- **Files Created**:
+  - `apps/worker/src/runtime/execution-lease-heartbeat.ts` (`ExecutionLeaseHeartbeat`, `resolveExecutionHeartbeatIntervalMs`, `MIN_EXECUTION_HEARTBEAT_INTERVAL_MS`, `DEFAULT_MAX_HEARTBEAT_TRANSIENT_FAILURES`)
+- **Files Modified**:
+  - `packages/database/src/execution/execution-lifecycle-types.ts`, `execution-lifecycle.ts` (mandatory `expectedLeaseToken` on `completeExecution`/`failExecution`, default lease acquisition in `startExecution`, DB-clock `isLeaseActive` check under `FOR UPDATE`)
+  - `packages/database/src/execution/node-execution-types.ts`, `node-transition-policy.ts`, `node-execution.repository.ts` (required `expectedExecutionLeaseToken` across all 4 node mutations, `'LEASE_CONFLICT'` reason, `lockAndVerifyNodeContext` enforcing `leaseOwner`, `leaseToken`, and PostgreSQL `NOW()` expiry before node writes and all 5 in-transaction `appendExecutionEventTx` calls)
+  - `apps/worker/src/runtime/runtime-errors.ts`, `runtime-types.ts`, `deterministic-workflow-runner.ts`, `index.ts`, `src/consumer/execution-job-processor.ts`, `src/config/worker-config.ts`, `src/worker-service.ts`, `.env.example` (continuous non-overlapping lease renewal via `EXECUTION_HEARTBEAT_INTERVAL_MS` < `EXECUTION_LEASE_DURATION_MS`, abort propagation, `EXECUTION_LEASE_LOST` -> BullMQ `UnrecoverableError`, suppression of stale `persistExecutionFailure` writes)
+  - `apps/web/src/app/app/executions/[executionId]/page.tsx` (single-flight coordinated fetching across auto-poll/manual refresh/filters/pagination, monotonic request sequencing, and expanded event pagination preservation)
+  - Tests: `packages/database/test/{execution-lifecycle,node-execution}.spec.ts`, `packages/database/test/integration/{approval-request-lifecycle,execution-lifecycle-history,node-execution-checkpoints}.spec.ts`, `apps/worker/test/{runtime-workflow,async-execution-pipeline}.spec.ts`, `apps/worker/test/integration/async-outbox-bullmq.spec.ts`, `apps/api/test/integration/tenant-api.spec.ts` (`/nodes` `401`, `limit=101` -> `400`, no-lease/no-payload leak checks), `apps/web/test/workflows-and-executions.spec.tsx`
+  - Docs: `ARCHITECTURE.md`, `README.md`, `DEVELOPMENT_LOG.md`, `CHANGELOG.md`
+- **Verification**: `[AGENT-LOCAL]`
+  - `format:check`, `lint:root`, `lint`, `typecheck`, `db:validate`, `typecheck:test` (all 6 packages), `turbo run build --force --concurrency=1`, and `turbo run test --force --concurrency=1` passed (`44` files / `1,030` offline tests).
+  - Double consecutive live integration runs passed against `flowforge_test` + Redis DB `/1`: `@flowforge/database` `8` files / `83` tests, `@flowforge/worker` `2` files / `8` tests, `@flowforge/api` `2` files / `8` tests (`99` distinct live tests).
+  - Compiled cross-process API + Worker E2E passed (`PENDING -> COMPLETED`, `output: { score: 45, summary: "flowforge/async:9" }`, `checkpointCount: 3`, `eventCount: 8`, `outboxStatus: PROCESSED`).
+- **Known Limitations**:
+  - Same deferred Phase 3D-B+ / Phase 4 capabilities (`CONDITION` branching, non-linear DAGs, node retries, LLM/MCP nodes, `PAUSED`/`WAITING_FOR_APPROVAL`, SSE streaming) and absent Chrome `DevToolsActivePort` for interactive browser verification.
+
 ---
 
 ## 4. Upcoming Work
 
-### Phase 3 — Durable Execution Runtime, Queue Dispatch & AI Node Workers (3B+)
+### Phase 3D-B+ — General DAG Execution, Branching, AI/MCP Nodes, Approvals & SSE Streaming
 
-- BullMQ/Redis queue consumers & outbox relay, general DAG topological/parallel scheduling, conditional branching, retry policies, worker lease recovery, LLM & MCP tool executors, and `WAITING_FOR_APPROVAL` pause/resume integration.
+- General DAG topological/parallel scheduling, `CONDITION` branching and joins, configurable node retry policies, LLM & MCP tool executors, `WAITING_FOR_APPROVAL` pause/resume + approval HTTP endpoints, and Redis Pub/Sub SSE event streaming.
 
 ---
 

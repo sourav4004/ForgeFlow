@@ -10,6 +10,7 @@ import {
   ExecutionEventRepository,
   ExecutionRepository,
   ExecutionStatus,
+  NodeExecutionRepository,
   ResourceNotFoundError,
   WorkflowDraftMissingError,
   WorkflowPublicationRepository,
@@ -86,6 +87,9 @@ describe('Phase 3B-B Tenant Backend API Offline Unit Suite', () => {
   const executionEventRepoMock = {
     listExecutionEvents: vi.fn(),
   };
+  const nodeExecutionRepoMock = {
+    listNodeExecutionCheckpoints: vi.fn(),
+  };
 
   let app: INestApplication;
   let validAccessToken: string;
@@ -118,6 +122,10 @@ describe('Phase 3B-B Tenant Backend API Offline Unit Suite', () => {
         {
           provide: ExecutionEventRepository,
           useValue: executionEventRepoMock as unknown as ExecutionEventRepository,
+        },
+        {
+          provide: NodeExecutionRepository,
+          useValue: nodeExecutionRepoMock as unknown as NodeExecutionRepository,
         },
         AuthTokenService,
         JwtAuthGuard,
@@ -204,6 +212,10 @@ describe('Phase 3B-B Tenant Backend API Offline Unit Suite', () => {
       () =>
         request(app.getHttpServer()).get(
           `/api/v1/workspaces/${workspaceId}/executions/${executionId}/events`,
+        ),
+      () =>
+        request(app.getHttpServer()).get(
+          `/api/v1/workspaces/${workspaceId}/executions/${executionId}/nodes`,
         ),
     ];
 
@@ -501,5 +513,41 @@ describe('Phase 3B-B Tenant Backend API Offline Unit Suite', () => {
     expect(serializedBody).not.toContain('secret_pw');
     expect(serializedBody).not.toContain('SELECT');
     expect(serializedBody).not.toContain('postgresql://');
+
+    nodeExecutionRepoMock.listNodeExecutionCheckpoints.mockResolvedValueOnce({
+      items: [
+        {
+          id: randomUUID(),
+          executionId,
+          nodeId: 'input-1',
+          nodeType: 'INPUT',
+          status: 'COMPLETED',
+          attempt: 1,
+          startedAt: now,
+          completedAt: now,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+      nextCursor: null,
+      hasMore: false,
+    });
+    const nodesRes = await request(app.getHttpServer())
+      .get(`/api/v1/workspaces/${workspaceId}/executions/${executionId}/nodes?status=COMPLETED`)
+      .set('Authorization', `Bearer ${validAccessToken}`);
+    expect(nodesRes.status).toBe(200);
+    expect(nodesRes.body.items).toHaveLength(1);
+    expect(nodesRes.body.items[0]).toMatchObject({
+      executionId,
+      nodeId: 'input-1',
+      nodeType: 'INPUT',
+      status: 'COMPLETED',
+      attempt: 1,
+    });
+    expect(nodeExecutionRepoMock.listNodeExecutionCheckpoints).toHaveBeenCalledWith(
+      { actorUserId, workspaceId },
+      executionId,
+      { status: 'COMPLETED' },
+    );
   });
 });

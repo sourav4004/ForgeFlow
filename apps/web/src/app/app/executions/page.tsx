@@ -220,8 +220,8 @@ function ExecutionsPageContent() {
       <div className="ff-alert" data-tone="info">
         <span>
           Starting an execution persists a <strong>PENDING</strong> Execution and transactional
-          OutboxEvent (HTTP 202). Asynchronous outbox relay &amp; BullMQ dispatch are scheduled for
-          a subsequent runtime phase.
+          OutboxEvent (HTTP 202). Background outbox relay and BullMQ workers transition queued runs
+          through <strong>RUNNING</strong> to <strong>COMPLETED</strong> or <strong>FAILED</strong>.
         </span>
       </div>
 

@@ -833,5 +833,57 @@ describe('Phase 3B-B Functional Backend APIs (Live PostgreSQL 17)', () => {
       .get(`/api/v1/workspaces/${workspaceBId}/executions/${executionId}/events`)
       .set('Authorization', `Bearer ${outsiderToken}`);
     expect(wrongWorkspaceEventsRead.status).toBe(404);
+
+    // Persisted NodeExecution checkpoints read cleanly by workspace MEMBER and stay isolated cross-tenant
+    await verifyClient.nodeExecution.create({
+      data: {
+        executionId,
+        nodeId: 'input-1',
+        nodeType: 'INPUT',
+        status: 'COMPLETED',
+        attempt: 1,
+        startedAt: new Date(),
+        completedAt: new Date(),
+      },
+    });
+
+    const nodesMemberRes = await request(app.getHttpServer())
+      .get(`/api/v1/workspaces/${workspaceAId}/executions/${executionId}/nodes`)
+      .set('Authorization', `Bearer ${memberToken}`);
+    expect(nodesMemberRes.status).toBe(200);
+    expect(nodesMemberRes.body.items).toHaveLength(1);
+    expect(nodesMemberRes.body.items[0]).toMatchObject({
+      executionId,
+      nodeId: 'input-1',
+      nodeType: 'INPUT',
+      status: 'COMPLETED',
+      attempt: 1,
+    });
+    expect(nodesMemberRes.body.items[0]).not.toHaveProperty('leaseToken');
+    expect(nodesMemberRes.body.items[0]).not.toHaveProperty('leaseOwner');
+    expect(nodesMemberRes.body.items[0]).not.toHaveProperty('leaseExpiresAt');
+    expect(nodesMemberRes.body.items[0]).not.toHaveProperty('input');
+    expect(nodesMemberRes.body.items[0]).not.toHaveProperty('output');
+    expect(nodesMemberRes.body.items[0]).not.toHaveProperty('error');
+
+    const unauthNodesRead = await request(app.getHttpServer()).get(
+      `/api/v1/workspaces/${workspaceAId}/executions/${executionId}/nodes`,
+    );
+    expect(unauthNodesRead.status).toBe(401);
+
+    const nodesLimitTooHighRes = await request(app.getHttpServer())
+      .get(`/api/v1/workspaces/${workspaceAId}/executions/${executionId}/nodes?limit=101`)
+      .set('Authorization', `Bearer ${memberToken}`);
+    expect(nodesLimitTooHighRes.status).toBe(400);
+
+    const outsiderNodesRead = await request(app.getHttpServer())
+      .get(`/api/v1/workspaces/${workspaceAId}/executions/${executionId}/nodes`)
+      .set('Authorization', `Bearer ${outsiderToken}`);
+    expect(outsiderNodesRead.status).toBe(403);
+
+    const wrongWorkspaceNodesRead = await request(app.getHttpServer())
+      .get(`/api/v1/workspaces/${workspaceBId}/executions/${executionId}/nodes`)
+      .set('Authorization', `Bearer ${outsiderToken}`);
+    expect(wrongWorkspaceNodesRead.status).toBe(404);
   });
 });

@@ -190,13 +190,12 @@ flowchart TD
 
 ### Workstream Breakdown:
 
-1. **Distributed Queue Infrastructure (`apps/api`, `apps/worker`)**:
-   - Connect Redis and configure BullMQ producers in `apps/api`.
-   - Implement job queue dispatch (`POST /api/v1/workflows/:id/execute` returning HTTP 202).
-   - _Deliverable_: BullMQ queue module in NestJS.
+1. **Distributed Queue & Outbox Infrastructure (`apps/api`, `apps/worker`, `packages/database`)**:
+   - **API Execution Initiation (Completed, Phase 3B-B)**: `POST /api/v1/workspaces/:workspaceId/workflows/:workflowId/executions` persists `Execution (PENDING)` and `OutboxEvent (PENDING)` atomically (HTTP `202`) without direct Redis coupling.
+   - **Milestone 3D-A (Completed)**: Implemented Redis `7.4` (`noeviction`) Compose/CI infrastructure, `ExecutionOutboxRelay` polling `EXECUTION_REQUESTED` outbox rows (`FOR UPDATE SKIP LOCKED`), BullMQ `ExecutionQueueWorker` dispatching to `DeterministicWorkflowRunner` with authoritative DB reloads, additive execution lease migration (`20261219000000_add_execution_lease_fields`), crashed `RUNNING` lease recovery (`EXECUTION_LEASE_RECLAIMED`) with checkpoint reuse, `GET .../executions/:executionId/nodes`, and bounded execution UI polling.
 2. **Worker Execution Engine (`apps/worker`)**:
    - **Milestone 3A (Completed)**: Minimal Deterministic Linear Workflow Runtime (`@flowforge/worker/runtime`). Implemented `DeterministicWorkflowRunner` (non-mutating preflight graph check prior to `PENDING -> RUNNING` admission), `planPhase3ALinearWorkflow` (reusing `validateWorkflowPublishReadiness` and enforcing linear `INPUT -> TRANSFORM -> OUTPUT`), `NodeExecutor` contract (`InputNodeExecutor` rejecting `null`/non-object input when fields are declared, declarative `TransformNodeExecutor`, `OutputNodeExecutor`, `NodeExecutorRegistry`), execution-local value map & path resolution (`ValueReference`: `input`, `node_output`), short-transaction C4A/C4B lifecycle/checkpoint persistence outside pure compute, atomic C4A duplicate-run admission control, guarded local CLI demo (`pnpm --filter @flowforge/worker demo` + `demo:cleanup` strictly scoped to `flowforge_dev`), typed `WorkflowRuntimeError` hierarchy, offline unit tests, and end-to-end PostgreSQL 17 integration tests integrated into CI.
-   - **Phase 3B+ (Upcoming)**: Implement BullMQ worker consumers, general DAG topological/parallel execution, conditional branching, join synchronization, retry policies, and crash recovery.
+   - **Phase 3D-B+ (Upcoming)**: General DAG topological/parallel execution, `CONDITION` branching, join synchronization, configurable per-node retries, LLM & MCP tool executors, and `WAITING_FOR_APPROVAL` pause/resume.
 3. **Durable Checkpoints & Idempotency**:
    - Persist node execution states (`PENDING`, `RUNNING`, `COMPLETED`, `SKIPPED`, `FAILED`) to PostgreSQL immediately upon node completion.
    - Enforce idempotency keys (`executionId:nodeId:attempt`) to skip already completed nodes upon job re-delivery.

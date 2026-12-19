@@ -4,6 +4,7 @@ import type {
   ExecutionDetailDto,
   ExecutionEventDto,
   ExecutionSummaryDto,
+  NodeExecutionSummaryDto,
   PaginatedResponseDto,
   PublishWorkflowAdvisoryDto,
   PublishWorkflowResponseDto,
@@ -19,6 +20,7 @@ import type {
   ExecutionDetail,
   ExecutionEventRecord,
   ExecutionSummary,
+  NodeExecutionSummary,
   PaginatedResult,
   PublishedWorkflowVersionDetail,
   PublishedWorkflowVersionSummary,
@@ -157,5 +159,22 @@ export function serializeExecutionEvent(event: ExecutionEventRecord): ExecutionE
     payload: toContractJsonValue(event.payload),
     sequence: event.sequence,
     createdAt: event.createdAt.toISOString(),
+  };
+}
+
+export function serializeNodeExecutionSummary(
+  nodeExecution: NodeExecutionSummary,
+): NodeExecutionSummaryDto {
+  return {
+    id: nodeExecution.id,
+    executionId: nodeExecution.executionId,
+    nodeId: nodeExecution.nodeId,
+    nodeType: nodeExecution.nodeType,
+    status: nodeExecution.status,
+    attempt: nodeExecution.attempt,
+    startedAt: nodeExecution.startedAt ? nodeExecution.startedAt.toISOString() : null,
+    completedAt: nodeExecution.completedAt ? nodeExecution.completedAt.toISOString() : null,
+    createdAt: nodeExecution.createdAt.toISOString(),
+    updatedAt: nodeExecution.updatedAt.toISOString(),
   };
 }

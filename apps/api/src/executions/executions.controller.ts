@@ -25,6 +25,9 @@ import {
   type ExecutionListQueryDto,
   ExecutionListQuerySchema,
   type ExecutionListResponseDto,
+  type NodeExecutionListQueryDto,
+  NodeExecutionListQuerySchema,
+  type NodeExecutionListResponseDto,
 } from '@flowforge/contracts';
 import type { Request } from 'express';
 import { CurrentActor } from '../auth/decorators/current-actor.decorator.js';
@@ -139,5 +142,17 @@ export class ExecutionsController {
     query: ExecutionEventListQueryDto,
   ): Promise<ExecutionEventListResponseDto> {
     return this.executionsService.listExecutionEvents(actor, workspaceId, executionId, query);
+  }
+
+  @Get('executions/:executionId/nodes')
+  @HttpCode(HttpStatus.OK)
+  public async listExecutionNodes(
+    @CurrentActor() actor: AuthenticatedActorDto,
+    @Param('workspaceId', new EntityIdParamPipe('workspaceId')) workspaceId: string,
+    @Param('executionId', new EntityIdParamPipe('executionId')) executionId: string,
+    @Query(new ZodQueryValidationPipe(NodeExecutionListQuerySchema))
+    query: NodeExecutionListQueryDto,
+  ): Promise<NodeExecutionListResponseDto> {
+    return this.executionsService.listExecutionNodes(actor, workspaceId, executionId, query);
   }
 }

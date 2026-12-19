@@ -10,6 +10,7 @@ import {
   OutboxLeaseConflictError,
   sanitizeOutboxErrorMessage,
   validateClaimBatchSize,
+  validateClaimEventTypes,
   validateLeaseDurationMs,
   validateLeaseOwner,
   validateLeaseToken,
@@ -95,6 +96,7 @@ export class OutboxDeliveryRepository {
     const batchSize = validateClaimBatchSize(input.batchSize);
     const leaseDurationMs = validateLeaseDurationMs(input.leaseDurationMs);
     const maxAttempts = validateMaxAttempts(input.maxAttempts);
+    const eventTypes = validateClaimEventTypes(input.eventTypes);
 
     try {
       return await this.prisma.$transaction((tx) =>
@@ -103,6 +105,7 @@ export class OutboxDeliveryRepository {
           batchSize,
           leaseDurationMs,
           maxAttempts,
+          ...(eventTypes !== undefined ? { eventTypes } : {}),
         }),
       );
     } catch (error) {

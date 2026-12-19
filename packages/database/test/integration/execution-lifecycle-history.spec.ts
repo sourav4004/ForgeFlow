@@ -257,7 +257,10 @@ describe('Execution Lifecycle Transitions & Durable Event History (Live PostgreS
 
       // Invalid direct PENDING -> COMPLETED rejected cleanly without modifying DB or writing events
       await expect(
-        lifecycleRepo.completeExecution(runtime, { executionId: req.execution.id }),
+        lifecycleRepo.completeExecution(runtime, {
+          executionId: req.execution.id,
+          expectedLeaseToken: '11111111-1111-4111-8111-111111111111',
+        }),
       ).rejects.toThrow(ExecutionTransitionConflictError);
       expect(await client.executionEvent.count({ where: { executionId: req.execution.id } })).toBe(
         0,
@@ -267,6 +270,7 @@ describe('Execution Lifecycle Transitions & Durable Event History (Live PostgreS
       const started = await lifecycleRepo.startExecution(runtime, {
         executionId: req.execution.id,
       });
+      const leaseToken = started.leaseToken!;
 
       expect(started.execution.status).toBe(ExecutionStatus.RUNNING);
       expect(started.execution.startedAt).toBeInstanceOf(Date);
@@ -287,6 +291,7 @@ describe('Execution Lifecycle Transitions & Durable Event History (Live PostgreS
       // Complete execution: RUNNING -> COMPLETED
       const completed = await lifecycleRepo.completeExecution(runtime, {
         executionId: req.execution.id,
+        expectedLeaseToken: leaseToken,
         output: { summary: 'done', metrics: { tokens: 120 } },
       });
 
@@ -309,12 +314,14 @@ describe('Execution Lifecycle Transitions & Durable Event History (Live PostgreS
       await expect(
         lifecycleRepo.failExecution(runtime, {
           executionId: req.execution.id,
+          expectedLeaseToken: leaseToken,
           error: 'late failure',
         }),
       ).rejects.toThrow(ExecutionTransitionConflictError);
       await expect(
         lifecycleRepo.completeExecution(runtime, {
           executionId: req.execution.id,
+          expectedLeaseToken: leaseToken,
           output: { summary: 'conflicting overwrite' },
         }),
       ).rejects.toThrow(ExecutionTransitionConflictError);
@@ -334,12 +341,20 @@ describe('Execution Lifecycle Transitions & Durable Event History (Live PostgreS
       const omittedReq = await createPendingExecutionInA('out-omitted');
       const jsonNullReq = await createPendingExecutionInA('out-jsonnull');
 
-      await lifecycleRepo.startExecution(runtime, { executionId: omittedReq.execution.id });
-      await lifecycleRepo.startExecution(runtime, { executionId: jsonNullReq.execution.id });
+      const startedOmitted = await lifecycleRepo.startExecution(runtime, {
+        executionId: omittedReq.execution.id,
+      });
+      const startedJsonNull = await lifecycleRepo.startExecution(runtime, {
+        executionId: jsonNullReq.execution.id,
+      });
 
-      await lifecycleRepo.completeExecution(runtime, { executionId: omittedReq.execution.id });
+      await lifecycleRepo.completeExecution(runtime, {
+        executionId: omittedReq.execution.id,
+        expectedLeaseToken: startedOmitted.leaseToken!,
+      });
       await lifecycleRepo.completeExecution(runtime, {
         executionId: jsonNullReq.execution.id,
+        expectedLeaseToken: startedJsonNull.leaseToken!,
         output: null,
       });
 
@@ -371,9 +386,12 @@ describe('Execution Lifecycle Transitions & Durable Event History (Live PostgreS
       const runtime = { workerId: 'worker-c4a-fail' };
       const req = await createPendingExecutionInA('fail-flow');
 
-      await lifecycleRepo.startExecution(runtime, { executionId: req.execution.id });
+      const startedFail = await lifecycleRepo.startExecution(runtime, {
+        executionId: req.execution.id,
+      });
       const failed = await lifecycleRepo.failExecution(runtime, {
         executionId: req.execution.id,
+        expectedLeaseToken: startedFail.leaseToken!,
         error: {
           code: 'MCP_TOOL_FAILED',
           message:
@@ -400,6 +418,7 @@ describe('Execution Lifecycle Transitions & Durable Event History (Live PostgreS
       await expect(
         lifecycleRepo.completeExecution(runtime, {
           executionId: req.execution.id,
+          expectedLeaseToken: startedFail.leaseToken!,
           output: { delayed: true },
         }),
       ).rejects.toThrow(ExecutionTransitionConflictError);
@@ -490,10 +509,11 @@ describe('Execution Lifecycle Transitions & Durable Event History (Live PostgreS
 
     it('ensures competing concurrent complete and fail requests produce strictly one terminal state and event', async () => {
       const req = await createPendingExecutionInA('concurrent-terminal');
-      await lifecycleRepo.startExecution(
-        { workerId: 'setup-starter' },
-        { executionId: req.execution.id },
-      );
+      const ownerRuntime = { workerId: 'setup-starter' };
+      const startedRace = await lifecycleRepo.startExecution(ownerRuntime, {
+        executionId: req.execution.id,
+      });
+      const raceLeaseToken = startedRace.leaseToken!;
 
       const repos = await Promise.all(
         Array.from({ length: 5 }, async () => {
@@ -505,26 +525,31 @@ describe('Execution Lifecycle Transitions & Durable Event History (Live PostgreS
       );
 
       const settled = await Promise.allSettled([
-        repos[0]!.completeExecution(
-          { workerId: 'finisher-0' },
-          { executionId: req.execution.id, output: { winner: 0 } },
-        ),
-        repos[1]!.failExecution(
-          { workerId: 'finisher-1' },
-          { executionId: req.execution.id, error: 'race fail 1' },
-        ),
-        repos[2]!.completeExecution(
-          { workerId: 'finisher-2' },
-          { executionId: req.execution.id, output: { winner: 2 } },
-        ),
-        repos[3]!.failExecution(
-          { workerId: 'finisher-3' },
-          { executionId: req.execution.id, error: 'race fail 3' },
-        ),
-        repos[4]!.completeExecution(
-          { workerId: 'finisher-4' },
-          { executionId: req.execution.id, output: { winner: 4 } },
-        ),
+        repos[0]!.completeExecution(ownerRuntime, {
+          executionId: req.execution.id,
+          expectedLeaseToken: raceLeaseToken,
+          output: { winner: 0 },
+        }),
+        repos[1]!.failExecution(ownerRuntime, {
+          executionId: req.execution.id,
+          expectedLeaseToken: raceLeaseToken,
+          error: 'race fail 1',
+        }),
+        repos[2]!.completeExecution(ownerRuntime, {
+          executionId: req.execution.id,
+          expectedLeaseToken: raceLeaseToken,
+          output: { winner: 2 },
+        }),
+        repos[3]!.failExecution(ownerRuntime, {
+          executionId: req.execution.id,
+          expectedLeaseToken: raceLeaseToken,
+          error: 'race fail 3',
+        }),
+        repos[4]!.completeExecution(ownerRuntime, {
+          executionId: req.execution.id,
+          expectedLeaseToken: raceLeaseToken,
+          output: { winner: 4 },
+        }),
       ]);
 
       const fulfilled = settled.filter((r) => r.status === 'fulfilled');
@@ -595,9 +620,12 @@ describe('Execution Lifecycle Transitions & Durable Event History (Live PostgreS
       expect(pendingAfterOutboxAck.status).toBe(ExecutionStatus.PENDING);
 
       // Transition reqA1 -> RUNNING -> COMPLETED, reqA2 -> RUNNING, reqB1 -> RUNNING
-      await lifecycleRepo.startExecution(runtime, { executionId: reqA1.execution.id });
+      const startA1 = await lifecycleRepo.startExecution(runtime, {
+        executionId: reqA1.execution.id,
+      });
       const doneA1 = await lifecycleRepo.completeExecution(runtime, {
         executionId: reqA1.execution.id,
+        expectedLeaseToken: startA1.leaseToken!,
         output: { done: true },
       });
       const startA2 = await lifecycleRepo.startExecution(runtime, {
@@ -728,6 +756,144 @@ describe('Execution Lifecycle Transitions & Durable Event History (Live PostgreS
           });
         }
       }
+    });
+
+    it('acquires, fences, and recovers expired RUNNING execution leases cleanly under PostgreSQL clock', async () => {
+      const req = await executionRepo.createExecutionRequest(
+        { actorUserId: userOwnerAId, workspaceId: workspaceAId },
+        {
+          workflowId: workflowAId,
+          workflowVersionId: versionA1Id,
+          input: { leaseTest: true },
+          idempotencyKey: `c4a-exec-lease-${runSuffix}`,
+        },
+      );
+      createdOutboxIds.add(req.outboxEventId);
+
+      // Mark outbox PROCESSED for cleanup parity
+      await client.outboxEvent.update({
+        where: { id: req.outboxEventId },
+        data: { status: OutboxStatus.PROCESSED, nextRetryAt: null },
+      });
+
+      const workerA = { workerId: 'lease-worker-a' };
+      const workerB = { workerId: 'lease-worker-b' };
+
+      const started = await lifecycleRepo.startExecution(workerA, {
+        executionId: req.execution.id,
+        leaseDurationMs: 10_000,
+      });
+      expect(started.execution.status).toBe(ExecutionStatus.RUNNING);
+      expect(started.leaseToken).toMatch(/^[0-9a-f-]{36}$/i);
+
+      // Unexpired active lease cannot be reclaimed by Worker B
+      const activeReclaimErr = await lifecycleRepo
+        .reclaimExpiredExecutionLease(workerB, {
+          executionId: req.execution.id,
+          leaseDurationMs: 10_000,
+        })
+        .catch((e: unknown) => e);
+      expect(activeReclaimErr).toBeInstanceOf(ExecutionTransitionConflictError);
+      expect((activeReclaimErr as ExecutionTransitionConflictError).reason).toBe('ALREADY_RUNNING');
+
+      // Simulate Worker A crash via expired leaseExpiresAt
+      await client.execution.update({
+        where: { id: req.execution.id },
+        data: { leaseExpiresAt: new Date(Date.now() - 5_000) },
+      });
+
+      const expiredList = await lifecycleRepo.findExpiredRunningExecutionIds(20);
+      expect(expiredList).toContain(req.execution.id);
+
+      const reclaimed = await lifecycleRepo.reclaimExpiredExecutionLease(workerB, {
+        executionId: req.execution.id,
+        leaseDurationMs: 10_000,
+      });
+      expect(reclaimed.event.type).toBe('EXECUTION_LEASE_RECLAIMED');
+      expect(reclaimed.leaseToken).not.toBe(started.leaseToken);
+
+      // Stale Worker A cannot complete with old token
+      const staleErr = await lifecycleRepo
+        .completeExecution(workerA, {
+          executionId: req.execution.id,
+          expectedLeaseToken: started.leaseToken!,
+          output: { stolen: true },
+        })
+        .catch((e: unknown) => e);
+      expect(staleErr).toBeInstanceOf(ExecutionTransitionConflictError);
+      expect((staleErr as ExecutionTransitionConflictError).reason).toBe('LEASE_CONFLICT');
+
+      // Missing expectedLeaseToken at runtime cannot bypass lease check on leased RUNNING execution
+      const omittedErr = await lifecycleRepo
+        .completeExecution(workerB, {
+          executionId: req.execution.id,
+          expectedLeaseToken: undefined as unknown as string,
+          output: { bypassed: true },
+        })
+        .catch((e: unknown) => e);
+      expect(omittedErr).toBeInstanceOf(ValidationFailedError);
+
+      // Worker B cannot renew stale token A; Worker B CAN renew its own active lease B
+      const staleRenewErr = await lifecycleRepo
+        .renewExecutionLease(workerA, {
+          executionId: req.execution.id,
+          leaseToken: started.leaseToken!,
+          leaseDurationMs: 15_000,
+        })
+        .catch((e: unknown) => e);
+      expect(staleRenewErr).toBeInstanceOf(ExecutionTransitionConflictError);
+      expect((staleRenewErr as ExecutionTransitionConflictError).reason).toBe('LEASE_CONFLICT');
+
+      const renewed = await lifecycleRepo.renewExecutionLease(workerB, {
+        executionId: req.execution.id,
+        leaseToken: reclaimed.leaseToken!,
+        leaseDurationMs: 25_000,
+      });
+      expect(renewed.leaseOwner).toBe(workerB.workerId);
+      expect(renewed.leaseToken).toBe(reclaimed.leaseToken);
+      expect(renewed.leaseExpiresAt.getTime()).toBeGreaterThan(reclaimed.leaseExpiresAt!.getTime());
+
+      // Worker B completes cleanly with its active lease token
+      const done = await lifecycleRepo.completeExecution(workerB, {
+        executionId: req.execution.id,
+        expectedLeaseToken: reclaimed.leaseToken!,
+        output: { recovered: true },
+      });
+      expect(done.execution.status).toBe(ExecutionStatus.COMPLETED);
+      expect(done.execution.output).toEqual({ recovered: true });
+
+      // Cannot renew an already-expired or terminal lease
+      const expiredReq = await executionRepo.createExecutionRequest(
+        { actorUserId: userOwnerAId, workspaceId: workspaceAId },
+        {
+          workflowId: workflowAId,
+          workflowVersionId: versionA1Id,
+          input: { expiredRenew: true },
+          idempotencyKey: `c4a-expired-renew-${runSuffix}`,
+        },
+      );
+      createdOutboxIds.add(expiredReq.outboxEventId);
+      await client.outboxEvent.update({
+        where: { id: expiredReq.outboxEventId },
+        data: { status: OutboxStatus.PROCESSED, nextRetryAt: null },
+      });
+      const expiredStart = await lifecycleRepo.startExecution(workerA, {
+        executionId: expiredReq.execution.id,
+        leaseDurationMs: 10_000,
+      });
+      await client.execution.update({
+        where: { id: expiredReq.execution.id },
+        data: { leaseExpiresAt: new Date(Date.now() - 5_000) },
+      });
+      const expiredRenewErr = await lifecycleRepo
+        .renewExecutionLease(workerA, {
+          executionId: expiredReq.execution.id,
+          leaseToken: expiredStart.leaseToken!,
+          leaseDurationMs: 10_000,
+        })
+        .catch((e: unknown) => e);
+      expect(expiredRenewErr).toBeInstanceOf(ExecutionTransitionConflictError);
+      expect((expiredRenewErr as ExecutionTransitionConflictError).reason).toBe('LEASE_CONFLICT');
     });
   });
 });

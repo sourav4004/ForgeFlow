@@ -706,5 +706,38 @@ describe('Outbox Claiming, Leases, Retries & Crash Recovery (Live PostgreSQL 17)
 
       await drainTestOwnedOutboxRows();
     });
+
+    it('filters claimed outbox events strictly by optional eventTypes without touching unrelated events', async () => {
+      const req = await createQueuedExecution('event-type-filter');
+      const unrelatedEvent = await client.outboxEvent.create({
+        data: {
+          aggregateType: 'ApprovalRequest',
+          aggregateId: randomUUID(),
+          eventType: 'OTHER_INTERNAL_EVENT',
+          payload: { info: 'keep-pending' },
+          status: OutboxStatus.PENDING,
+          nextRetryAt: new Date(Date.now() - 5_000),
+        },
+      });
+      createdOutboxIds.add(unrelatedEvent.id);
+
+      const claimed = await outboxRepo.claimDueOutboxEvents({
+        leaseOwner: 'filtered-relay-1',
+        batchSize: 10,
+        eventTypes: ['EXECUTION_REQUESTED'],
+      });
+      expect(claimed.claimed.some((item) => item.id === req.outboxEventId)).toBe(true);
+      expect(claimed.claimed.some((item) => item.id === unrelatedEvent.id)).toBe(false);
+
+      const unrelatedAfter = await outboxRepo.getOutboxDeliveryState(unrelatedEvent.id);
+      expect(unrelatedAfter?.status).toBe(OutboxStatus.PENDING);
+      expect(unrelatedAfter?.leaseToken).toBeNull();
+
+      await client.outboxEvent.update({
+        where: { id: unrelatedEvent.id },
+        data: { status: OutboxStatus.PROCESSED, nextRetryAt: null },
+      });
+      await drainTestOwnedOutboxRows();
+    });
   });
 });

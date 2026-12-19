@@ -23,12 +23,14 @@ export const MAX_NODE_OUTPUT_BYTES = 262_144;
 
 export interface StartNodeAttemptInput {
   readonly executionId: string;
+  readonly expectedExecutionLeaseToken: string;
   readonly nodeId: string;
   readonly input?: unknown;
 }
 
 export interface CompleteNodeAttemptInput {
   readonly executionId: string;
+  readonly expectedExecutionLeaseToken: string;
   readonly nodeId: string;
   readonly expectedAttempt: number;
   readonly output?: unknown;
@@ -36,6 +38,7 @@ export interface CompleteNodeAttemptInput {
 
 export interface FailNodeAttemptInput {
   readonly executionId: string;
+  readonly expectedExecutionLeaseToken: string;
   readonly nodeId: string;
   readonly expectedAttempt: number;
   readonly error: ExecutionFailureInput | string | Error;
@@ -43,6 +46,7 @@ export interface FailNodeAttemptInput {
 
 export interface BeginNextNodeAttemptInput {
   readonly executionId: string;
+  readonly expectedExecutionLeaseToken: string;
   readonly nodeId: string;
   readonly expectedFailedAttempt?: number;
   readonly input?: unknown;

@@ -8,10 +8,13 @@ import type {
   ExecutionEventListResponseDto,
   ExecutionListQueryDto,
   ExecutionListResponseDto,
+  NodeExecutionListQueryDto,
+  NodeExecutionListResponseDto,
 } from '@flowforge/contracts';
 import {
   ExecutionEventRepository,
   ExecutionRepository,
+  NodeExecutionRepository,
   ValidationFailedError,
   WorkflowRepository,
 } from '@flowforge/database';
@@ -20,6 +23,7 @@ import {
   serializeExecutionDetail,
   serializeExecutionEvent,
   serializeExecutionSummary,
+  serializeNodeExecutionSummary,
   serializePaginatedResult,
 } from '../common/serializers/domain-serializers.js';
 
@@ -37,6 +41,8 @@ export class ExecutionsService {
     @Inject(ExecutionRepository) private readonly executionRepo: ExecutionRepository,
     @Inject(ExecutionEventRepository)
     private readonly executionEventRepo: ExecutionEventRepository,
+    @Inject(NodeExecutionRepository)
+    private readonly nodeExecutionRepo: NodeExecutionRepository,
     @Inject(WorkflowRepository) private readonly workflowRepo: WorkflowRepository,
   ) {}
 
@@ -146,5 +152,24 @@ export class ExecutionsService {
     );
 
     return serializePaginatedResult(result, serializeExecutionEvent);
+  }
+
+  public async listExecutionNodes(
+    actor: AuthenticatedActorDto,
+    workspaceId: string,
+    executionId: string,
+    query: NodeExecutionListQueryDto,
+  ): Promise<NodeExecutionListResponseDto> {
+    const result = await this.nodeExecutionRepo.listNodeExecutionCheckpoints(
+      { actorUserId: actor.actorUserId, workspaceId },
+      executionId,
+      {
+        ...(query.limit !== undefined ? { limit: query.limit } : {}),
+        ...(query.cursor !== undefined ? { cursor: query.cursor } : {}),
+        ...(query.status !== undefined ? { status: query.status } : {}),
+      },
+    );
+
+    return serializePaginatedResult(result, serializeNodeExecutionSummary);
   }
 }

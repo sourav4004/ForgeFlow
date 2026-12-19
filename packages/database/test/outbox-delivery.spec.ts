@@ -7,6 +7,7 @@ import {
   DEFAULT_LEASE_DURATION_MS,
   DEFAULT_OUTBOX_ERROR_SUMMARY,
   DEFAULT_OUTBOX_MAX_ATTEMPTS,
+  EXECUTION_REQUESTED_EVENT_TYPE,
   MAX_CLAIM_BATCH_SIZE,
   MAX_LEASE_DURATION_MS,
   MAX_LEASE_OWNER_LENGTH,
@@ -23,6 +24,7 @@ import {
   sanitizeOutboxErrorMessage,
   ValidationFailedError,
   validateClaimBatchSize,
+  validateClaimEventTypes,
   validateLeaseDurationMs,
   validateLeaseOwner,
   validateLeaseToken,
@@ -390,5 +392,24 @@ describe('OutboxDeliveryRepository (mocked unit behavior)', () => {
     expect(expiredErr).toBeInstanceOf(OutboxLeaseConflictError);
     expect((expiredErr as OutboxLeaseConflictError).reason).toBe('LEASE_EXPIRED');
     expect(txExpired.$queryRaw).toHaveBeenCalledTimes(1);
+  });
+
+  it('validates optional eventTypes filter cleanly before opening database transactions', async () => {
+    expect(validateClaimEventTypes(undefined)).toBeUndefined();
+    expect(validateClaimEventTypes([EXECUTION_REQUESTED_EVENT_TYPE])).toEqual([
+      EXECUTION_REQUESTED_EVENT_TYPE,
+    ]);
+    expect(validateClaimEventTypes(['EVENT_A', 'EVENT_A'])).toEqual(['EVENT_A']);
+
+    for (const badFilter of [[], [''], ['invalid lowercase'], [123]]) {
+      expect(() => validateClaimEventTypes(badFilter)).toThrow(ValidationFailedError);
+    }
+
+    const prismaMock = { $transaction: vi.fn() } as unknown as PrismaClient;
+    const repo = new OutboxDeliveryRepository(prismaMock);
+    await expect(
+      repo.claimDueOutboxEvents({ leaseOwner: 'relay-1', eventTypes: [] }),
+    ).rejects.toThrow(ValidationFailedError);
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
   });
 });

@@ -7,6 +7,7 @@ export type WorkflowRuntimeErrorCode =
   | 'INVALID_NODE_INPUT'
   | 'MISSING_DATA_REFERENCE'
   | 'TRANSFORM_EXECUTION_FAILED'
+  | 'EXECUTION_LEASE_LOST'
   | 'NODE_STATE_CONFLICT'
   | 'EXECUTION_LIFECYCLE_CONFLICT'
   | 'RUNTIME_PERSISTENCE_FAILED'
@@ -61,6 +62,12 @@ export class MissingDataReferenceError extends WorkflowRuntimeError {
 export class TransformExecutionError extends WorkflowRuntimeError {
   constructor(message: string, options?: ErrorOptions) {
     super('TRANSFORM_EXECUTION_FAILED', message, options);
+  }
+}
+
+export class ExecutionLeaseLostError extends WorkflowRuntimeError {
+  constructor(message: string, options?: ErrorOptions) {
+    super('EXECUTION_LEASE_LOST', message, options);
   }
 }
 

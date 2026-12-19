@@ -44,6 +44,7 @@ export interface NodeExecutionContext {
   readonly workerId: string;
   readonly nodeId: string;
   readonly executionInput: Prisma.JsonValue | null;
+  readonly signal?: AbortSignal;
 }
 
 export interface ResolvedNodeInputs {
@@ -60,11 +61,22 @@ export interface NodeExecutor<TConfig extends SupportedNodeConfig = SupportedNod
     context: NodeExecutionContext,
     configuration: TConfig,
     resolvedInputs: ResolvedNodeInputs,
-  ): Prisma.JsonValue;
+  ): Prisma.JsonValue | Promise<Prisma.JsonValue>;
 }
 
 export type ExecutionAdmissionRejectionReason =
-  'ALREADY_RUNNING' | 'ALREADY_TERMINAL' | 'DEFERRED_STATE' | 'INVALID_TRANSITION';
+  | 'ALREADY_RUNNING'
+  | 'ALREADY_TERMINAL'
+  | 'DEFERRED_STATE'
+  | 'INVALID_TRANSITION'
+  | 'LEASE_CONFLICT';
+
+export interface RunExecutionOptions {
+  readonly leaseDurationMs?: number;
+  readonly executionHeartbeatIntervalMs?: number;
+  readonly maxHeartbeatTransientFailures?: number;
+  readonly recoverExpiredLease?: boolean;
+}
 
 export interface ExecuteWorkflowCompletedResult {
   readonly outcome: 'completed';

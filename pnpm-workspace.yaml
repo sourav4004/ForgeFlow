@@ -4,6 +4,7 @@ packages:
 allowBuilds:
   '@prisma/engines': true
   '@swc/core': true
+  msgpackr-extract: false
   prisma: true
 minimumReleaseAgeExclude:
   - '@next/env@16.4.5'

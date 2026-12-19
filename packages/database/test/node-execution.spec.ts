@@ -279,6 +279,8 @@ describe('NodeExecutionRepository (mocked unit behavior)', () => {
     edges: [{ id: 'edge-1', source: 'input-1', target: 'output-1' }],
   };
 
+  const leaseToken = '11111111-1111-4111-8111-111111111111';
+
   it('validates runtime context, IDs, expectedAttempt, payloads, and pagination before invoking Prisma', async () => {
     const prismaMock = {
       $transaction: vi.fn(),
@@ -289,17 +291,36 @@ describe('NodeExecutionRepository (mocked unit behavior)', () => {
     const repo = new NodeExecutionRepository(prismaMock);
 
     await expect(
-      repo.startNodeAttempt({ workerId: '' }, { executionId: 'exec-1', nodeId: 'input-1' }),
+      repo.startNodeAttempt(
+        { workerId: '' },
+        { executionId: 'exec-1', expectedExecutionLeaseToken: leaseToken, nodeId: 'input-1' },
+      ),
     ).rejects.toThrow(ValidationFailedError);
     await expect(
-      repo.startNodeAttempt(runtime, { executionId: '', nodeId: 'input-1' }),
+      repo.startNodeAttempt(runtime, {
+        executionId: '',
+        expectedExecutionLeaseToken: leaseToken,
+        nodeId: 'input-1',
+      }),
     ).rejects.toThrow(ValidationFailedError);
     await expect(
-      repo.startNodeAttempt(runtime, { executionId: 'exec-1', nodeId: '   ' }),
+      repo.startNodeAttempt(runtime, {
+        executionId: 'exec-1',
+        expectedExecutionLeaseToken: 'not-a-uuid',
+        nodeId: 'input-1',
+      }),
+    ).rejects.toThrow(ValidationFailedError);
+    await expect(
+      repo.startNodeAttempt(runtime, {
+        executionId: 'exec-1',
+        expectedExecutionLeaseToken: leaseToken,
+        nodeId: '   ',
+      }),
     ).rejects.toThrow(ValidationFailedError);
     await expect(
       repo.completeNodeAttempt(runtime, {
         executionId: 'exec-1',
+        expectedExecutionLeaseToken: leaseToken,
         nodeId: 'input-1',
         expectedAttempt: 0,
       }),
@@ -307,6 +328,7 @@ describe('NodeExecutionRepository (mocked unit behavior)', () => {
     await expect(
       repo.failNodeAttempt(runtime, {
         executionId: 'exec-1',
+        expectedExecutionLeaseToken: leaseToken,
         nodeId: 'input-1',
         expectedAttempt: 1,
         error: '   ',
@@ -332,6 +354,10 @@ describe('NodeExecutionRepository (mocked unit behavior)', () => {
       workflowId: 'wf-1',
       workflowVersionId: 'ver-1',
       status: ExecutionStatus.COMPLETED,
+      leaseOwner: runtime.workerId,
+      leaseToken,
+      leaseExpiresAt: new Date(Date.now() + 60_000),
+      isLeaseActive: true,
       dbNow: new Date(),
     };
     const parentRunning = {
@@ -382,20 +408,29 @@ describe('NodeExecutionRepository (mocked unit behavior)', () => {
     const repo = new NodeExecutionRepository({ $transaction: txMock } as unknown as PrismaClient);
 
     const parentErr = await repo
-      .startNodeAttempt(runtime, { executionId: 'exec-1', nodeId: 'input-1' })
+      .startNodeAttempt(runtime, {
+        executionId: 'exec-1',
+        expectedExecutionLeaseToken: leaseToken,
+        nodeId: 'input-1',
+      })
       .catch((e: unknown) => e);
     expect(parentErr).toBeInstanceOf(NodeExecutionConflictError);
     expect((parentErr as NodeExecutionConflictError).reason).toBe('EXECUTION_NOT_RUNNING');
     expect(txParentNotRunning.nodeExecution.create).not.toHaveBeenCalled();
 
     await expect(
-      repo.startNodeAttempt(runtime, { executionId: 'exec-1', nodeId: 'unlisted-node' }),
+      repo.startNodeAttempt(runtime, {
+        executionId: 'exec-1',
+        expectedExecutionLeaseToken: leaseToken,
+        nodeId: 'unlisted-node',
+      }),
     ).rejects.toThrow(ResourceNotFoundError);
     expect(txUnknownNode.nodeExecution.create).not.toHaveBeenCalled();
 
     const maxErr = await repo
       .beginNextNodeAttempt(runtime, {
         executionId: 'exec-1',
+        expectedExecutionLeaseToken: leaseToken,
         nodeId: 'input-1',
         maxAttempts: 3,
       })

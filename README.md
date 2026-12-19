@@ -2,23 +2,26 @@
 
 Multi-tenant workflow automation platform built in TypeScript, combining strict Zod graph contracts, static DAG publish-readiness verification, transactional PostgreSQL 17 persistence, and a deterministic worker runtime.
 
-## What Works Today (Phase 3A + Phase 3B-A + Phase 3B-B + Phase 3C)
+## What Works Today (Phase 3A + 3B-A + 3B-B + 3C + 3D-A)
 
-- **Functional Web Console & Visual Editor (`@flowforge/web`, Phase 3C)**: Next.js 16 + React 19 application on port `3000` integrated with `@flowforge/api`, `@flowforge/contracts`, and `@flowforge/workflow-core`:
+- **Functional Web Console & Visual Editor (`@flowforge/web`, Phase 3C + 3D-A)**: Next.js 16 + React 19 application on port `3000` integrated with `@flowforge/api`, `@flowforge/contracts`, and `@flowforge/workflow-core`:
   - **Authentication & Sessions**: Registration (`/register`), login (`/login`), and sign-out backed by short-lived in-memory access JWTs + `HttpOnly` refresh cookies (`credentials: 'include'`), single-flight concurrent `/auth/refresh` deduplication on page reload/`401` retry, protected `/app/*` routes, and safe internal redirect normalization.
   - **Workspaces & Overview**: Tenant workspace discovery/switching (`OWNER`/`ADMIN`/`MEMBER` role badges, active selection scoped cleanly) and workspace creation (`/app/workspaces`), plus live Overview dashboard metrics and recent activity (`/app`).
   - **Workflows, Visual Draft Canvas & Immutable Snapshots**: Workflow creation (starter `INPUT -> TRANSFORM -> OUTPUT` pipeline, empty graph, or uninitialized SQL `NULL` draft) (`/app/workflows`), modular interactive SVG+HTML workflow editor (`/app/workflows/:workflowId`) supporting adding/moving/removing/connecting `INPUT`, declarative `TRANSFORM` (`json_pick`, `json_set`, `template_string`, `math_op`), and `OUTPUT` nodes with live `WorkflowGraphSchema` + `validateWorkflowPublishReadiness` diagnostics, explicit `Clear Draft` (`null`), draft saving (`PATCH`), role-gated read-only `MEMBER` enforcement, transactional publishing (`201 created` vs `200 reused_latest`), and read-only version snapshot inspection (`/app/workflows/:workflowId/versions/:versionId`).
-  - **Execution Initiation & Event Timeline**: Mandatory client `Idempotency-Key` request launcher (with automatic key rotation on input/version changes and `409` conflict reporting) returning `HTTP 202`, workspace/workflow execution filtering and pagination (`/app/executions`), and detail + sequence-ordered `ExecutionEvent` timeline views (`/app/executions/:executionId`) displaying explicit `PENDING` awaiting-outbox-dispatch notices rather than simulated completion.
+  - **Execution Initiation, Live Polling & Node Checkpoints**: Mandatory client `Idempotency-Key` request launcher (with automatic key rotation on input/version changes and `409` conflict reporting) returning `HTTP 202`, workspace/workflow execution filtering and pagination (`/app/executions`), and detail views (`/app/executions/:executionId`) displaying bounded automatic polling while `PENDING`/`RUNNING`, `Node Checkpoints` (`/nodes`), sequence-ordered `ExecutionEvent` timeline, computed final `output` (`COMPLETED`), or sanitized failure details (`FAILED`), stopping background timers automatically on terminal states and component unmount.
 
 - **Authentication & Sessions (`@flowforge/api`, Phase 3B-A)**: Email/password registration (`POST /api/v1/auth/register`) with Argon2id hashing, credential verification (`POST /api/v1/auth/login`), short-lived `HS256` JWT access tokens, HttpOnly opaque refresh cookies (`Path=/api/v1/auth`) backed by PostgreSQL `AuthSession` rotation and reuse-triggered family revocation (`POST /api/v1/auth/refresh`, `POST /api/v1/auth/logout`), Origin/Referer validation with non-wildcard CORS, process-local in-memory rate limiting, and `GET /api/v1/auth/me` via `JwtAuthGuard` + `@CurrentActor()`.
-- **Functional Backend APIs (`@flowforge/api`, Phase 3B-B)**: Bearer-authenticated, workspace-scoped REST endpoints using `@flowforge/database` repositories:
+- **Functional Backend APIs (`@flowforge/api`, Phase 3B-B + 3D-A)**: Bearer-authenticated, workspace-scoped REST endpoints using `@flowforge/database` repositories:
   - Workspaces: `POST /api/v1/workspaces`, `GET /api/v1/workspaces`, `GET /api/v1/workspaces/:workspaceId`
   - Workflows & Immutable Versions: `POST /api/v1/workspaces/:workspaceId/workflows`, `GET /api/v1/workspaces/:workspaceId/workflows`, `GET /api/v1/workspaces/:workspaceId/workflows/:workflowId`, `PATCH /api/v1/workspaces/:workspaceId/workflows/:workflowId`, `POST /api/v1/workspaces/:workspaceId/workflows/:workflowId/publish`, `GET /api/v1/workspaces/:workspaceId/workflows/:workflowId/versions`, `GET /api/v1/workspaces/:workspaceId/workflows/:workflowId/versions/:versionId`
-  - Execution Initiation & History: `POST /api/v1/workspaces/:workspaceId/workflows/:workflowId/executions` (`Idempotency-Key` header required, returns HTTP `202` with `PENDING` `Execution` + transactional `OutboxEvent` awaiting future async worker dispatch), `GET /api/v1/workspaces/:workspaceId/workflows/:workflowId/executions`, `GET /api/v1/workspaces/:workspaceId/executions`, `GET /api/v1/workspaces/:workspaceId/executions/:executionId`, `GET /api/v1/workspaces/:workspaceId/executions/:executionId/events`
+  - Execution Initiation & History: `POST /api/v1/workspaces/:workspaceId/workflows/:workflowId/executions` (`Idempotency-Key` header required, returns HTTP `202` with `PENDING` `Execution` + transactional `OutboxEvent` picked up asynchronously by the worker relay), `GET /api/v1/workspaces/:workspaceId/workflows/:workflowId/executions`, `GET /api/v1/workspaces/:workspaceId/executions`, `GET /api/v1/workspaces/:workspaceId/executions/:executionId`, `GET /api/v1/workspaces/:workspaceId/executions/:executionId/nodes`, `GET /api/v1/workspaces/:workspaceId/executions/:executionId/events`
   - Role matrix (`WORKSPACE_PERMISSION_MATRIX`): `OWNER` and `ADMIN` can mutate drafts, publish versions, and start executions (`execution:start`); `MEMBER` is read-only (`workspace:read`, `workflow:list`, `workflow:read`, `execution:read`). Non-members and missing workspace IDs fail closed with HTTP `403`.
-- **Tenant-Safe Persistence & Publishing (`@flowforge/database`)**: Workspace creation & isolation, role-gated draft CRUD (`OWNER`/`ADMIN`/`MEMBER`), immutable `WorkflowVersion` snapshots, atomic `Execution` + `OutboxEvent` creation, leased outbox claiming, `ExecutionLifecycle` transitions, per-node checkpoints, and `ApprovalRequest` audit persistence.
-- **Deterministic Linear Runtime (`@flowforge/worker/runtime`, Phase 3A)**: Preflights pinned `WorkflowVersion.definition` before `PENDING -> RUNNING` admission, enforces atomic single-winner execution admission, evaluates `INPUT` fields/defaults, declarative `TRANSFORM` rules (`json_pick`, `json_set`, `template_string`, `math_op`), and `OUTPUT` payload mappings, persists `NodeExecution` checkpoints and sequential `ExecutionEvent` history, and writes computed `Execution.output`.
-- **Deferred to Phase 3D+ & Phase 4**: Asynchronous outbox relay / BullMQ+Redis dispatch (API execution creation leaves `Execution` and `OutboxEvent` in `PENDING`), workspace member invitations, SSE live streaming, password reset emails, email verification, OAuth/SSO, MFA, general DAG branching/parallelism (`CONDITION`), join synchronization, durable `RUNNING` worker leases, LLM/MCP node execution, approval HTTP endpoints / pause-resume (`WAITING_FOR_APPROVAL`), and full React Flow (`@xyflow/react`) 7-node visual canvas + live approval decision UI.
+- **Tenant-Safe Persistence, Publishing & Worker Leases (`@flowforge/database`)**: Workspace creation & isolation, role-gated draft CRUD (`OWNER`/`ADMIN`/`MEMBER`), immutable `WorkflowVersion` snapshots, atomic `Execution` + `OutboxEvent` creation, leased outbox claiming (`eventTypes` filter support), `ExecutionLifecycle` transitions with durable `RUNNING` lease fencing (`leaseOwner`, `leaseToken`, `leaseExpiresAt`) and reclaim sweeps, per-node checkpoints, and `ApprovalRequest` audit persistence.
+- **Asynchronous Execution Engine & Deterministic Linear Runtime (`@flowforge/worker`, Phase 3A + 3D-A)**: `FlowForgeWorkerService` connects PostgreSQL (`OutboxDeliveryRepository` + `ExecutionLifecycleRepository` + `NodeExecutionRepository`) with Redis `7.4` / BullMQ:
+  - `ExecutionOutboxRelay` polls due `EXECUTION_REQUESTED` outbox rows (`FOR UPDATE SKIP LOCKED`), submits minimal reference payloads (`{ schemaVersion, outboxEventId, executionId }`) with deterministic BullMQ `jobId`s before marking `PROCESSED`, and schedules bounded retries if Redis submission fails.
+  - `ExecutionQueueWorker` consumes BullMQ jobs, validates job payloads (`UnrecoverableError` on malformed/deterministic/`EXECUTION_LEASE_LOST` failures), and invokes `DeterministicWorkflowRunner` with continuous `ExecutionLeaseHeartbeat` renewal (`EXECUTION_HEARTBEAT_INTERVAL_MS` < `EXECUTION_LEASE_DURATION_MS`) and mandatory DB-clock execution lease fencing (`leaseOwner`, `leaseToken`, `leaseExpiresAt > NOW()`) on every node checkpoint write, event append, and terminal transition — reloading authoritative `WorkflowVersion.definition` directly from PostgreSQL and skipping duplicate deliveries safely.
+  - Periodic expired-lease sweep reclaims crashed `RUNNING` executions (`EXECUTION_LEASE_RECLAIMED`) and resumes from persisted `COMPLETED` node checkpoints while retrying failed/in-progress node attempts and fencing stale workers.
+- **Deferred to Phase 3D-B+ & Phase 4**: General DAG branching/parallelism (`CONDITION`), join synchronization, automatic node retry policies, LLM/MCP tool node execution, approval HTTP endpoints and `WAITING_FOR_APPROVAL` pause-resume, workspace member invitations, Redis Pub/Sub SSE streaming (current UI uses bounded polling), Redis-backed API rate limiting, and full React Flow (`@xyflow/react`) 7-node visual canvas + approval decision UI.
 
 ## Architecture Overview
 
@@ -33,11 +36,12 @@ flowchart LR
 
     subgraph Runtime["Apps"]
         API["@flowforge/api<br/>NestJS 12 (Auth, Workspaces, Workflows, Executions)"]
-        WRK["@flowforge/worker<br/>DeterministicWorkflowRunner & Demo CLI"]
+        WRK["@flowforge/worker<br/>OutboxRelay + BullMQ Consumer<br/>DeterministicWorkflowRunner"]
         WEB["@flowforge/web<br/>Next.js 16 Functional Console"]
     end
 
     PG[("PostgreSQL 17<br/>flowforge_dev / flowforge_test")]
+    RD[("Redis 7.4<br/>BullMQ Queue (noeviction)")]
 
     D --> API
     D --> WRK
@@ -49,6 +53,7 @@ flowchart LR
     WEB -->|HTTP + Credentials| API
     API --> PG
     WRK --> PG
+    WRK <--> RD
 ```
 
 See [ARCHITECTURE.md](./ARCHITECTURE.md) for the full system model, target BullMQ/Redis runtime architecture, state machines, and repository security boundaries.
@@ -58,14 +63,16 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for the full system model, target BullM
 ### Prerequisites
 
 - **Node.js** `26.x` and **pnpm** `12.x` (`corepack enable`)
-- **Docker** (PostgreSQL 17 container)
+- **Docker** (PostgreSQL 17 + Redis 7.4 containers)
 
-### 1. Install & Start Local PostgreSQL 17
+### 1. Install & Start Local PostgreSQL 17 & Redis 7.4
 
 ```bash
 pnpm install --frozen-lockfile
 docker compose up -d
 ```
+
+`docker compose up -d` starts `flowforge-postgres` (`postgres:17-alpine`, `127.0.0.1:5432`) and `flowforge-redis` (`redis:7.4-alpine`, `127.0.0.1:6379`, configured with `--appendonly yes --maxmemory-policy noeviction` for BullMQ safety).
 
 Deploy migrations once to the local disposable development database (`flowforge_dev`):
 
@@ -158,9 +165,23 @@ Body:    { "workflowVersionId": "<versionId>", "input": { "repository": "flowfor
 
 > **Note**: `POST .../executions` persists `Execution (PENDING)` + `OutboxEvent (PENDING)` atomically and returns `202 Accepted` without executing workflow nodes synchronously inside the HTTP request. Error responses return consistent sanitized JSON (`400`, `401`, `403`, `404`, `409`, `413`, `429`, `500`) without SQL or stack trace disclosure.
 
-### 4. Start the FlowForge Web Console Locally
+### 4. Start the FlowForge Async Worker Locally
 
-Configure the web API base URL (see [`apps/web/.env.example`](./apps/web/.env.example)) and run `@flowforge/web` on `http://localhost:3000` alongside `@flowforge/api` on `http://localhost:4000` (with `AUTH_TRUSTED_ORIGINS=http://localhost:3000`):
+Configure PostgreSQL and Redis connection strings (see [`apps/worker/.env.example`](./apps/worker/.env.example)) and run `@flowforge/worker` to continuously relay `EXECUTION_REQUESTED` outbox rows into BullMQ, execute published `INPUT -> TRANSFORM -> OUTPUT` workflows, and sweep expired `RUNNING` leases:
+
+```powershell
+# PowerShell example targeting flowforge_dev + Redis DB 0
+$env:NODE_ENV="development"
+$env:DATABASE_URL="postgresql://postgres:flowforge_disposable_local_dev_only@127.0.0.1:5432/flowforge_dev?schema=public"
+$env:REDIS_URL="redis://127.0.0.1:6379/0"
+$env:WORKER_ID="flowforge-worker-local"
+pnpm --filter @flowforge/worker build
+node apps/worker/dist/main.js
+```
+
+### 5. Start the FlowForge Web Console Locally
+
+Configure the web API base URL (see [`apps/web/.env.example`](./apps/web/.env.example)) and run `@flowforge/web` on `http://localhost:3000` alongside `@flowforge/api` on `http://localhost:4000` (with `AUTH_TRUSTED_ORIGINS=http://localhost:3000`) and `@flowforge/worker`:
 
 ```powershell
 # PowerShell example targeting the local API on http://localhost:4000/api/v1
@@ -177,21 +198,21 @@ pnpm --filter @flowforge/web start
 ```
 
 - **Session Model**: Access JWTs stay strictly in browser memory (never `localStorage`/`sessionStorage`), while `HttpOnly` refresh cookies (`credentials: 'include'`) restore sessions on reload with single-flight `/auth/refresh` deduplication.
-- **Editor & Execution Boundaries**: Phase 3C's visual canvas supports creating, connecting, and editing `INPUT`, declarative `TRANSFORM`, and `OUTPUT` nodes (other node kinds are preserved read-only on canvas). Initiating an execution submits `Idempotency-Key` and displays the honest `PENDING` awaiting-outbox-dispatch state until a background relay/worker is introduced.
+- **Editor & Execution Boundaries**: The visual canvas supports creating, connecting, and editing `INPUT`, declarative `TRANSFORM`, and `OUTPUT` nodes (other node kinds are preserved read-only on canvas). Initiating an execution submits `Idempotency-Key` and polls `GET .../executions/:executionId`, `/nodes`, and `/events` automatically until the worker persists a terminal state (`COMPLETED`, `FAILED`, or `CANCELLED`).
 
 ## Technologies Used
 
 - **Language & Runtime**: TypeScript `6.0.3` (strict mode, NodeNext ESM), Node.js `26.x`
 - **Monorepo & Build**: pnpm `12.16.1` workspaces, Turborepo `2.11.10`, ESLint `10`, Prettier `3.9`
-- **Database & ORM**: PostgreSQL `17` (`postgres:17-alpine`), Prisma ORM `7.9.1` (`@prisma/adapter-pg`)
+- **Database, Queue & ORM**: PostgreSQL `17` (`postgres:17-alpine`), Redis `7.4` (`redis:7.4-alpine`), BullMQ `6.7.16`, Prisma ORM `7.9.1` (`@prisma/adapter-pg`)
 - **Validation & Testing**: Zod `4`, Vitest `5.1`, Supertest
 - **Application Scaffolds**: NestJS `12.3.2` (`apps/api`), Next.js `16.4.5` + React `19.3.1` (`apps/web`)
-- **CI/CD**: GitHub Actions ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)) with PostgreSQL 17 service container
+- **CI/CD**: GitHub Actions ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)) with PostgreSQL 17 and Redis 7.4 service containers
 
 ## Verification & Quality Gates
 
 ```bash
-# Offline workspace gates (zero DB required)
+# Offline workspace gates (zero DB or Redis required)
 pnpm run format:check
 pnpm run lint:root
 pnpm run lint
@@ -199,7 +220,8 @@ pnpm run typecheck
 pnpm run build
 pnpm run test
 
-# Live PostgreSQL 17 integration suites (requires explicit FLOWFORGE_TEST_DATABASE_URL targeting flowforge_test)
+# Live integration suites (requires explicit FLOWFORGE_TEST_DATABASE_URL targeting flowforge_test;
+# @flowforge/worker also requires explicit FLOWFORGE_TEST_REDIS_URL=redis://127.0.0.1:6379/1)
 pnpm --filter @flowforge/database test:integration
 pnpm --filter @flowforge/worker test:integration
 pnpm --filter @flowforge/api test:integration

@@ -131,17 +131,19 @@ describe('ApprovalRequest Lifecycle, Authorization, Concurrency & History (Live 
     );
     createdOutboxIds.add(req.outboxEventId);
 
-    await lifecycleRepo.startExecution(
-      { workerId: 'c4c-exec-worker' },
-      { executionId: req.execution.id },
-    );
+    const execRuntime = { workerId: 'c4c-exec-worker' };
+    const startedExec = await lifecycleRepo.startExecution(execRuntime, {
+      executionId: req.execution.id,
+    });
+    const leaseToken = startedExec.leaseToken!;
 
-    const startedNode = await nodeRepo.startNodeAttempt(
-      { workerId: 'c4c-node-worker' },
-      { executionId: req.execution.id, nodeId },
-    );
+    const startedNode = await nodeRepo.startNodeAttempt(execRuntime, {
+      executionId: req.execution.id,
+      expectedExecutionLeaseToken: leaseToken,
+      nodeId,
+    });
 
-    return { req, startedNode };
+    return { req, startedNode, execRuntime, leaseToken };
   }
 
   beforeAll(async () => {
@@ -346,7 +348,8 @@ describe('ApprovalRequest Lifecycle, Authorization, Concurrency & History (Live 
   describe('A. Request Creation, Published Graph & Attempt Identity', () => {
     it('creates ApprovalRequest from published APPROVAL node, enforces idempotency/conflicts, and rejects non-published/invalid states', async () => {
       const runtime = { workerId: 'worker-create-test' };
-      const { req, startedNode } = await createStartedApprovalExecution('create-a');
+      const { req, startedNode, execRuntime, leaseToken } =
+        await createStartedApprovalExecution('create-a');
 
       // 1-3. Valid creation writes ApprovalRequest + APPROVAL_REQUESTED event
       const created = await approvalRepo.createApprovalRequest(runtime, {
@@ -450,8 +453,9 @@ describe('ApprovalRequest Lifecycle, Authorization, Concurrency & History (Live 
       expect((pendingParentErr as ApprovalConflictError).reason).toBe('EXECUTION_NOT_RUNNING');
 
       // Fail node attempt 1 -> approval creation on FAILED node rejected (NODE_NOT_RUNNING)
-      await nodeRepo.failNodeAttempt(runtime, {
+      await nodeRepo.failNodeAttempt(execRuntime, {
         executionId: req.execution.id,
+        expectedExecutionLeaseToken: leaseToken,
         nodeId: 'appr-1',
         expectedAttempt: 1,
         error: 'transient failure',
@@ -467,8 +471,9 @@ describe('ApprovalRequest Lifecycle, Authorization, Concurrency & History (Live 
       expect((failedNodeErr as ApprovalConflictError).reason).toBe('NODE_NOT_RUNNING');
 
       // Begin attempt 2 while attempt 1's ApprovalRequest is still PENDING -> blocked as DUPLICATE_PENDING_REQUEST
-      await nodeRepo.beginNextNodeAttempt(runtime, {
+      await nodeRepo.beginNextNodeAttempt(execRuntime, {
         executionId: req.execution.id,
+        expectedExecutionLeaseToken: leaseToken,
         nodeId: 'appr-1',
         expectedFailedAttempt: 1,
       });
@@ -734,20 +739,26 @@ describe('ApprovalRequest Lifecycle, Authorization, Concurrency & History (Live 
       ).toBe(1);
 
       // Obsolete attempt: fail attempt 1 -> start attempt 2 -> stale decision on attempt 1 request rejected; attempt 2 creates distinct ApprovalRequest
-      const { req: retryReq } = await createStartedApprovalExecution('obsolete-attempt');
+      const {
+        req: retryReq,
+        execRuntime: retryRuntime,
+        leaseToken: retryLeaseToken,
+      } = await createStartedApprovalExecution('obsolete-attempt');
       const appr1 = await approvalRepo.createApprovalRequest(runtime, {
         executionId: retryReq.execution.id,
         nodeId: 'appr-1',
         expectedAttempt: 1,
       });
-      await nodeRepo.failNodeAttempt(runtime, {
+      await nodeRepo.failNodeAttempt(retryRuntime, {
         executionId: retryReq.execution.id,
+        expectedExecutionLeaseToken: retryLeaseToken,
         nodeId: 'appr-1',
         expectedAttempt: 1,
         error: 'worker lost connection',
       });
-      await nodeRepo.beginNextNodeAttempt(runtime, {
+      await nodeRepo.beginNextNodeAttempt(retryRuntime, {
         executionId: retryReq.execution.id,
+        expectedExecutionLeaseToken: retryLeaseToken,
         nodeId: 'appr-1',
         expectedFailedAttempt: 1,
       });
@@ -866,7 +877,11 @@ describe('ApprovalRequest Lifecycle, Authorization, Concurrency & History (Live 
       expect(eventsAfterDecisionRace[3]?.id).toBe(winner.event.id);
 
       // Concurrent C4A + C4B + C4C writers on a single Execution preserve sequence ordering
-      const { req: sharedReq } = await createStartedApprovalExecution('c4a-c4b-c4c-race');
+      const {
+        req: sharedReq,
+        execRuntime: sharedRuntime,
+        leaseToken: sharedLeaseToken,
+      } = await createStartedApprovalExecution('c4a-c4b-c4c-race');
       const sharedAppr = await approvalRepo.createApprovalRequest(runtime, {
         executionId: sharedReq.execution.id,
         nodeId: 'appr-1',
@@ -880,14 +895,16 @@ describe('ApprovalRequest Lifecycle, Authorization, Concurrency & History (Live 
           { actorUserId: userOwnerAId, workspaceId: workspaceAId },
           { approvalRequestId: sharedAppr.approvalRequest.id, reason: 'concurrent approve' },
         ),
-        nodeConcurrentRepo.startNodeAttempt(
-          { workerId: 'c4b-parallel' },
-          { executionId: sharedReq.execution.id, nodeId: 'input-1' },
-        ),
-        lifecycleConcurrentRepo.completeExecution(
-          { workerId: 'c4a-parallel' },
-          { executionId: sharedReq.execution.id, output: { concurrent: true } },
-        ),
+        nodeConcurrentRepo.startNodeAttempt(sharedRuntime, {
+          executionId: sharedReq.execution.id,
+          expectedExecutionLeaseToken: sharedLeaseToken,
+          nodeId: 'input-1',
+        }),
+        lifecycleConcurrentRepo.completeExecution(sharedRuntime, {
+          executionId: sharedReq.execution.id,
+          expectedLeaseToken: sharedLeaseToken,
+          output: { concurrent: true },
+        }),
       ]);
       expect(c4aRes.status).toBe('fulfilled');
 
@@ -996,9 +1013,12 @@ describe('ApprovalRequest Lifecycle, Authorization, Concurrency & History (Live 
         },
       );
       createdOutboxIds.add(reqB.outboxEventId);
-      await lifecycleRepo.startExecution(runtime, { executionId: reqB.execution.id });
+      const startedB = await lifecycleRepo.startExecution(runtime, {
+        executionId: reqB.execution.id,
+      });
       await nodeRepo.startNodeAttempt(runtime, {
         executionId: reqB.execution.id,
+        expectedExecutionLeaseToken: startedB.leaseToken!,
         nodeId: 'appr-1',
       });
       const apprB = await approvalRepo.createApprovalRequest(runtime, {

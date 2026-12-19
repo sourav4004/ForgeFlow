@@ -22,6 +22,24 @@ services:
       timeout: 5s
       retries: 5
 
+  redis:
+    image: redis:7.4-alpine
+    container_name: flowforge-redis
+    restart: unless-stopped
+    ports:
+      # Bound strictly to localhost loopback (127.0.0.1) for isolation
+      - '127.0.0.1:6379:6379'
+    command: ['redis-server', '--appendonly', 'yes', '--maxmemory-policy', 'noeviction']
+    volumes:
+      - flowforge_redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
 volumes:
   flowforge_postgres_data:
     name: flowforge_postgres_data
+  flowforge_redis_data:
+    name: flowforge_redis_data

@@ -3,7 +3,11 @@ import { ConflictError } from '../errors/repository-errors.js';
 import { type ExecutionLifecycleEventType } from './execution-lifecycle-types.js';
 
 export type ExecutionTransitionConflictReason =
-  'ALREADY_RUNNING' | 'ALREADY_TERMINAL' | 'DEFERRED_STATE' | 'INVALID_TRANSITION';
+  | 'ALREADY_RUNNING'
+  | 'ALREADY_TERMINAL'
+  | 'DEFERRED_STATE'
+  | 'INVALID_TRANSITION'
+  | 'LEASE_CONFLICT';
 
 /**
  * Typed conflict error raised when an execution transition violates the lifecycle state machine

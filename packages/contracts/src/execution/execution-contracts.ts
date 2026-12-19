@@ -104,3 +104,35 @@ export interface ExecutionEventDto {
 }
 
 export type ExecutionEventListResponseDto = PaginatedResponseDto<ExecutionEventDto>;
+
+export const NODE_EXECUTION_STATUS_VALUES = [
+  'PENDING',
+  'RUNNING',
+  'WAITING_FOR_APPROVAL',
+  'COMPLETED',
+  'FAILED',
+  'SKIPPED',
+  'CANCELLED',
+] as const;
+export type NodeExecutionStatusDto = (typeof NODE_EXECUTION_STATUS_VALUES)[number];
+
+export const NodeExecutionListQuerySchema = CursorPaginationQuerySchema.extend({
+  status: z.enum(NODE_EXECUTION_STATUS_VALUES).optional(),
+}).strict();
+
+export type NodeExecutionListQueryDto = z.infer<typeof NodeExecutionListQuerySchema>;
+
+export interface NodeExecutionSummaryDto {
+  readonly id: string;
+  readonly executionId: string;
+  readonly nodeId: string;
+  readonly nodeType: string;
+  readonly status: NodeExecutionStatusDto;
+  readonly attempt: number;
+  readonly startedAt: string | null;
+  readonly completedAt: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export type NodeExecutionListResponseDto = PaginatedResponseDto<NodeExecutionSummaryDto>;

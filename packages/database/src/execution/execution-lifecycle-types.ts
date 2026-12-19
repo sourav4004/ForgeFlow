@@ -1,6 +1,6 @@
 import { type Prisma } from '../client.js';
 import { ValidationFailedError } from '../errors/repository-errors.js';
-import { sanitizeOutboxErrorMessage } from '../outbox/outbox-lease-types.js';
+import { sanitizeOutboxErrorMessage, UUID_TOKEN_PATTERN } from '../outbox/outbox-lease-types.js';
 import { type ExecutionDetail } from './execution-types.js';
 import { parseBoundedOptionalJsonValue } from './execution-validation.js';
 
@@ -25,13 +25,19 @@ export const EXECUTION_LIFECYCLE_EVENT_TYPES = [
 ] as const;
 export type ExecutionLifecycleEventType = (typeof EXECUTION_LIFECYCLE_EVENT_TYPES)[number];
 
+export const EXECUTION_LEASE_RECLAIMED_EVENT_TYPE = 'EXECUTION_LEASE_RECLAIMED' as const;
+
+export const MIN_EXECUTION_LEASE_DURATION_MS = 1_000;
+export const DEFAULT_EXECUTION_LEASE_DURATION_MS = 60_000;
+export const MAX_EXECUTION_LEASE_DURATION_MS = 3_600_000;
+
 /**
- * Trusted internal worker runtime identity supplied by future execution infrastructure.
+ * Trusted internal worker runtime identity supplied by execution infrastructure.
  *
  * SECURITY BOUNDARY:
  * - Internal infrastructure identity only; not a user authentication proof or HTTP boundary.
- * - Distinct from OutboxEvent lease tokens; C4A does NOT implement distributed RUNNING
- *   execution leases, heartbeats, or abandoned RUNNING execution crash recovery.
+ * - Distinct from OutboxEvent lease tokens; execution lease tokens fence concurrent or crashed
+ *   workers holding `Execution.status === RUNNING`.
  */
 export interface TrustedExecutionRuntimeContext {
   readonly workerId: string;
@@ -39,10 +45,12 @@ export interface TrustedExecutionRuntimeContext {
 
 export interface StartExecutionInput {
   readonly executionId: string;
+  readonly leaseDurationMs?: number;
 }
 
 export interface CompleteExecutionInput {
   readonly executionId: string;
+  readonly expectedLeaseToken: string;
   readonly output?: unknown;
 }
 
@@ -55,7 +63,25 @@ export interface ExecutionFailureInput {
 
 export interface FailExecutionInput {
   readonly executionId: string;
+  readonly expectedLeaseToken: string;
   readonly error: ExecutionFailureInput | string | Error;
+}
+
+export interface ReclaimExecutionLeaseInput {
+  readonly executionId: string;
+  readonly leaseDurationMs?: number;
+}
+
+export interface RenewExecutionLeaseInput {
+  readonly executionId: string;
+  readonly leaseToken: string;
+  readonly leaseDurationMs?: number;
+}
+
+export interface ExecutionLeaseInfo {
+  readonly leaseOwner: string;
+  readonly leaseToken: string;
+  readonly leaseExpiresAt: Date;
 }
 
 export interface ExecutionEventRecord {
@@ -70,6 +96,8 @@ export interface ExecutionEventRecord {
 export interface ExecutionTransitionResult {
   readonly execution: ExecutionDetail;
   readonly event: ExecutionEventRecord;
+  readonly leaseToken?: string | null;
+  readonly leaseExpiresAt?: Date | null;
 }
 
 export interface SanitizedExecutionFailureSummary {
@@ -104,6 +132,41 @@ export function validateExecutionRuntimeContext(runtime: unknown): TrustedExecut
   }
 
   return { workerId };
+}
+
+export function validateExecutionLeaseDurationMs(leaseDurationMs: unknown): number {
+  if (leaseDurationMs === undefined) {
+    return DEFAULT_EXECUTION_LEASE_DURATION_MS;
+  }
+
+  if (
+    typeof leaseDurationMs !== 'number' ||
+    !Number.isInteger(leaseDurationMs) ||
+    leaseDurationMs < MIN_EXECUTION_LEASE_DURATION_MS ||
+    leaseDurationMs > MAX_EXECUTION_LEASE_DURATION_MS
+  ) {
+    throw new ValidationFailedError('Invalid execution leaseDurationMs.', [
+      {
+        path: ['leaseDurationMs'],
+        message: `leaseDurationMs must be an integer between ${MIN_EXECUTION_LEASE_DURATION_MS} and ${MAX_EXECUTION_LEASE_DURATION_MS}.`,
+      },
+    ]);
+  }
+
+  return leaseDurationMs;
+}
+
+export function validateExpectedExecutionLeaseToken(leaseToken: unknown): string {
+  if (typeof leaseToken !== 'string' || !UUID_TOKEN_PATTERN.test(leaseToken)) {
+    throw new ValidationFailedError('Invalid execution leaseToken.', [
+      {
+        path: ['expectedLeaseToken'],
+        message: 'leaseToken must be a valid UUID fencing token.',
+      },
+    ]);
+  }
+
+  return leaseToken;
 }
 
 export function parseAndValidateExecutionOutput(

@@ -9,6 +9,7 @@ import {
   ExecutionIdempotencyKeySchema,
   ExecutionListQuerySchema,
   MAX_API_PAGE_LIMIT,
+  NodeExecutionListQuerySchema,
   UpdateWorkflowRequestSchema,
   WORKFLOW_API_NAME_MAX_LENGTH,
   WORKSPACE_SLUG_MAX_LENGTH,
@@ -159,6 +160,12 @@ describe('@flowforge/contracts - Phase 3B-B API Contracts', () => {
         nodeId: 'Analyze PR',
         limit: 5,
       });
+
+      expect(NodeExecutionListQuerySchema.parse({ status: 'COMPLETED', limit: '25' })).toEqual({
+        status: 'COMPLETED',
+        limit: 25,
+      });
+      expect(NodeExecutionListQuerySchema.safeParse({ status: 'INVALID' }).success).toBe(false);
     });
   });
 });

@@ -561,6 +561,7 @@ describe('Phase 3A Deterministic Workflow Runtime (Offline Unit Tests)', () => {
             payload: {},
             createdAt: new Date(),
           },
+          leaseToken: '11111111-1111-4111-8111-111111111111',
         }),
         failExecution: vi.fn(),
         getExecutionLifecycleState: vi.fn().mockResolvedValue({

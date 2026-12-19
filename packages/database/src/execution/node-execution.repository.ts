@@ -17,6 +17,7 @@ import { appendExecutionEventTx, buildNodeAttemptEventPayload } from './executio
 import {
   parseAndSanitizeExecutionError,
   validateExecutionRuntimeContext,
+  validateExpectedExecutionLeaseToken,
   type TrustedExecutionRuntimeContext,
 } from './execution-lifecycle-types.js';
 import {
@@ -70,6 +71,10 @@ interface LockedExecutionParentRow {
   readonly workflowId: string;
   readonly workflowVersionId: string;
   readonly status: ExecutionStatus;
+  readonly leaseOwner: string | null;
+  readonly leaseToken: string | null;
+  readonly leaseExpiresAt: Date | string | null;
+  readonly isLeaseActive: boolean;
   readonly dbNow: Date | string;
 }
 
@@ -96,8 +101,9 @@ interface VerifiedNodeTransactionContext {
  * - Lock order across all mutations is strictly `Execution (FOR UPDATE) -> NodeExecution (FOR UPDATE) -> ExecutionEvent`.
  * - Verifies parent `Execution.status === RUNNING` and validates `nodeId` against immutable
  *   `WorkflowVersion.definition` (never `Workflow.draftGraph` or caller-supplied `nodeType`).
- * - Mutations require `TrustedExecutionRuntimeContext` (`{ workerId }`); attempt-number fencing is NOT
- *   an exclusive worker lease and does not recover crashed RUNNING node workers.
+ * - Mutations require `TrustedExecutionRuntimeContext` (`{ workerId }`) AND the active
+ *   `expectedExecutionLeaseToken`, verified under the parent `Execution` `FOR UPDATE` lock
+ *   against `leaseOwner`, `leaseToken`, and PostgreSQL-clock `leaseExpiresAt > NOW()`.
  * - Tenant-scoped reads enforce `execution:read` membership and `Execution.workspaceId`.
  */
 export class NodeExecutionRepository {
@@ -113,12 +119,21 @@ export class NodeExecutionRepository {
     const validRuntime = validateExecutionRuntimeContext(runtime);
     assertNonNullObject(input, 'StartNodeAttemptInput');
     const executionId = assertValidResourceId(input.executionId, 'executionId');
+    const expectedExecutionLeaseToken = validateExpectedExecutionLeaseToken(
+      input.expectedExecutionLeaseToken,
+    );
     const nodeId = validatePublishedNodeId(input.nodeId);
     const parsedInput = parseAndValidateNodeInput(input);
 
     try {
       return await this.prisma.$transaction(async (tx) => {
-        const ctx = await this.lockAndVerifyNodeContext(tx, executionId, nodeId);
+        const ctx = await this.lockAndVerifyNodeContext(
+          tx,
+          executionId,
+          nodeId,
+          validRuntime.workerId,
+          expectedExecutionLeaseToken,
+        );
 
         if (ctx.current === null) {
           assertValidNodeAttemptTransition(null, NodeExecutionStatus.RUNNING, null);
@@ -224,13 +239,22 @@ export class NodeExecutionRepository {
     const validRuntime = validateExecutionRuntimeContext(runtime);
     assertNonNullObject(input, 'CompleteNodeAttemptInput');
     const executionId = assertValidResourceId(input.executionId, 'executionId');
+    const expectedExecutionLeaseToken = validateExpectedExecutionLeaseToken(
+      input.expectedExecutionLeaseToken,
+    );
     const nodeId = validatePublishedNodeId(input.nodeId);
     const expectedAttempt = validateExpectedAttemptNumber(input.expectedAttempt);
     const parsedOutput = parseAndValidateNodeOutput(input);
 
     try {
       return await this.prisma.$transaction(async (tx) => {
-        const ctx = await this.lockAndVerifyNodeContext(tx, executionId, nodeId);
+        const ctx = await this.lockAndVerifyNodeContext(
+          tx,
+          executionId,
+          nodeId,
+          validRuntime.workerId,
+          expectedExecutionLeaseToken,
+        );
 
         if (!ctx.current) {
           throw new ResourceNotFoundError('Node execution checkpoint was not found.');
@@ -294,13 +318,22 @@ export class NodeExecutionRepository {
     const validRuntime = validateExecutionRuntimeContext(runtime);
     assertNonNullObject(input, 'FailNodeAttemptInput');
     const executionId = assertValidResourceId(input.executionId, 'executionId');
+    const expectedExecutionLeaseToken = validateExpectedExecutionLeaseToken(
+      input.expectedExecutionLeaseToken,
+    );
     const nodeId = validatePublishedNodeId(input.nodeId);
     const expectedAttempt = validateExpectedAttemptNumber(input.expectedAttempt);
     const parsedFailure = parseAndSanitizeExecutionError(input.error);
 
     try {
       return await this.prisma.$transaction(async (tx) => {
-        const ctx = await this.lockAndVerifyNodeContext(tx, executionId, nodeId);
+        const ctx = await this.lockAndVerifyNodeContext(
+          tx,
+          executionId,
+          nodeId,
+          validRuntime.workerId,
+          expectedExecutionLeaseToken,
+        );
 
         if (!ctx.current) {
           throw new ResourceNotFoundError('Node execution checkpoint was not found.');
@@ -365,6 +398,9 @@ export class NodeExecutionRepository {
     const validRuntime = validateExecutionRuntimeContext(runtime);
     assertNonNullObject(input, 'BeginNextNodeAttemptInput');
     const executionId = assertValidResourceId(input.executionId, 'executionId');
+    const expectedExecutionLeaseToken = validateExpectedExecutionLeaseToken(
+      input.expectedExecutionLeaseToken,
+    );
     const nodeId = validatePublishedNodeId(input.nodeId);
     const expectedFailedAttempt =
       input.expectedFailedAttempt !== undefined
@@ -376,7 +412,13 @@ export class NodeExecutionRepository {
 
     try {
       return await this.prisma.$transaction(async (tx) => {
-        const ctx = await this.lockAndVerifyNodeContext(tx, executionId, nodeId);
+        const ctx = await this.lockAndVerifyNodeContext(
+          tx,
+          executionId,
+          nodeId,
+          validRuntime.workerId,
+          expectedExecutionLeaseToken,
+        );
 
         if (!ctx.current) {
           throw new ResourceNotFoundError('Node execution checkpoint was not found.');
@@ -574,8 +616,10 @@ export class NodeExecutionRepository {
     tx: PrismaClientOrTransaction,
     executionId: string,
     nodeId: string,
+    expectedLeaseOwner: string,
+    expectedExecutionLeaseToken: string,
   ): Promise<VerifiedNodeTransactionContext> {
-    // Lock order step 1: Parent Execution row FIRST
+    // Lock order step 1: Parent Execution row FIRST (serializes lease reclaim vs node writes)
     const parentRows = await tx.$queryRaw<LockedExecutionParentRow[]>(Prisma.sql`
       SELECT
         "id",
@@ -583,6 +627,10 @@ export class NodeExecutionRepository {
         "workflowId",
         "workflowVersionId",
         "status",
+        "leaseOwner",
+        "leaseToken",
+        "leaseExpiresAt",
+        ("leaseExpiresAt" IS NOT NULL AND "leaseExpiresAt" > NOW()) AS "isLeaseActive",
         NOW() AS "dbNow"
       FROM "Execution"
       WHERE "id" = ${executionId}
@@ -595,6 +643,21 @@ export class NodeExecutionRepository {
     }
 
     assertParentExecutionRunning(parent.status);
+
+    if (
+      !parent.leaseToken ||
+      !parent.leaseOwner ||
+      !parent.leaseExpiresAt ||
+      parent.leaseToken !== expectedExecutionLeaseToken ||
+      parent.leaseOwner !== expectedLeaseOwner ||
+      !parent.isLeaseActive
+    ) {
+      throw new NodeExecutionConflictError(
+        'LEASE_CONFLICT',
+        'Execution worker lease is missing, expired, or held by another worker.',
+        { executionStatus: parent.status },
+      );
+    }
 
     // Load immutable published WorkflowVersion (never mutable Workflow.draftGraph)
     const version = await tx.workflowVersion.findFirst({

@@ -10,6 +10,7 @@ import {
   ExecutionLifecycleRepository,
   ExecutionRepository,
   ExecutionStatus,
+  ExecutionTransitionConflictError,
   getTestDatabaseUrl,
   NodeExecutionConflictError,
   NodeExecutionRepository,
@@ -121,11 +122,15 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
       },
     );
     createdOutboxIds.add(req.outboxEventId);
-    await lifecycleRepo.startExecution(
-      { workerId: 'c4b-exec-starter' },
-      { executionId: req.execution.id },
-    );
-    return req;
+    const execRuntime = { workerId: 'c4b-exec-starter' };
+    const startedExec = await lifecycleRepo.startExecution(execRuntime, {
+      executionId: req.execution.id,
+    });
+    return {
+      ...req,
+      execRuntime,
+      leaseToken: startedExec.leaseToken!,
+    };
   }
 
   beforeAll(async () => {
@@ -334,19 +339,27 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
       createdOutboxIds.add(pendingReq.outboxEventId);
 
       const pendingErr = await nodeRepo
-        .startNodeAttempt(runtime, { executionId: pendingReq.execution.id, nodeId: 'input-1' })
+        .startNodeAttempt(runtime, {
+          executionId: pendingReq.execution.id,
+          expectedExecutionLeaseToken: '11111111-1111-4111-8111-111111111111',
+          nodeId: 'input-1',
+        })
         .catch((e: unknown) => e);
       expect(pendingErr).toBeInstanceOf(NodeExecutionConflictError);
       expect((pendingErr as NodeExecutionConflictError).reason).toBe('EXECUTION_NOT_RUNNING');
 
       // Start execution on v1 -> RUNNING
-      await lifecycleRepo.startExecution(runtime, { executionId: pendingReq.execution.id });
+      const startedPending = await lifecycleRepo.startExecution(runtime, {
+        executionId: pendingReq.execution.id,
+      });
+      const pendingLeaseToken = startedPending.leaseToken!;
 
       // Arbitrary nonexistent nodeId, v2-only nodeId, and draft-only nodeId are all rejected on v1 execution
       for (const badNodeId of ['nonexistent-node', 'tx-v2-only', 'tx-draft-only']) {
         await expect(
           nodeRepo.startNodeAttempt(runtime, {
             executionId: pendingReq.execution.id,
+            expectedExecutionLeaseToken: pendingLeaseToken,
             nodeId: badNodeId,
           }),
         ).rejects.toThrow(ResourceNotFoundError);
@@ -355,6 +368,7 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
       // Valid v1 node uses published nodeType ('TRANSFORM')
       const started = await nodeRepo.startNodeAttempt(runtime, {
         executionId: pendingReq.execution.id,
+        expectedExecutionLeaseToken: pendingLeaseToken,
         nodeId: 'tx-1',
         input: { payload: 'from-parent' },
       });
@@ -365,11 +379,13 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
       // Failing or completing parent Execution leaves node operations blocked cleanly
       await lifecycleRepo.failExecution(runtime, {
         executionId: pendingReq.execution.id,
+        expectedLeaseToken: pendingLeaseToken,
         error: 'parent execution aborted',
       });
       const failedParentErr = await nodeRepo
         .completeNodeAttempt(runtime, {
           executionId: pendingReq.execution.id,
+          expectedExecutionLeaseToken: pendingLeaseToken,
           nodeId: 'tx-1',
           expectedAttempt: 1,
           output: { ignored: true },
@@ -380,14 +396,16 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
 
       // v2 execution CAN start tx-v2-only (and still rejects tx-draft-only)
       const v2Req = await createStartedExecutionInA('v2-node', versionA2Id);
-      const v2Node = await nodeRepo.startNodeAttempt(runtime, {
+      const v2Node = await nodeRepo.startNodeAttempt(v2Req.execRuntime, {
         executionId: v2Req.execution.id,
+        expectedExecutionLeaseToken: v2Req.leaseToken,
         nodeId: 'tx-v2-only',
       });
       expect(v2Node.nodeExecution.nodeType).toBe('TRANSFORM');
       await expect(
-        nodeRepo.startNodeAttempt(runtime, {
+        nodeRepo.startNodeAttempt(v2Req.execRuntime, {
           executionId: v2Req.execution.id,
+          expectedExecutionLeaseToken: v2Req.leaseToken,
           nodeId: 'tx-draft-only',
         }),
       ).rejects.toThrow(ResourceNotFoundError);
@@ -396,12 +414,14 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
 
   describe('B, C & D. Attempt Lifecycle, Stale-Attempt Fencing & Shared Sequence History', () => {
     it('tracks fail -> explicit retry -> complete cleanly, fences stale attempts, and preserves monotonic shared ExecutionEvent history', async () => {
-      const runtime = { workerId: 'worker-attempt-cycle' };
       const req = await createStartedExecutionInA('attempt-cycle');
+      const runtime = req.execRuntime;
+      const leaseToken = req.leaseToken;
 
       // Attempt 1 starts at attempt=1 (sequence=2 after EXECUTION_STARTED sequence=1)
       const a1Start = await nodeRepo.startNodeAttempt(runtime, {
         executionId: req.execution.id,
+        expectedExecutionLeaseToken: leaseToken,
         nodeId: 'input-1',
         input: { query: 'hello' },
       });
@@ -411,7 +431,11 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
 
       // Cannot startNodeAttempt twice cleanly while RUNNING
       const dupStart = await nodeRepo
-        .startNodeAttempt(runtime, { executionId: req.execution.id, nodeId: 'input-1' })
+        .startNodeAttempt(runtime, {
+          executionId: req.execution.id,
+          expectedExecutionLeaseToken: leaseToken,
+          nodeId: 'input-1',
+        })
         .catch((e: unknown) => e);
       expect(dupStart).toBeInstanceOf(NodeExecutionConflictError);
       expect((dupStart as NodeExecutionConflictError).reason).toBe('ALREADY_RUNNING');
@@ -419,6 +443,7 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
       // Attempt 1 fails with sanitized error (sequence=3)
       const a1Fail = await nodeRepo.failNodeAttempt(runtime, {
         executionId: req.execution.id,
+        expectedExecutionLeaseToken: leaseToken,
         nodeId: 'input-1',
         expectedAttempt: 1,
         error: {
@@ -442,6 +467,7 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
       // Explicit retry increments attempt 1 -> 2, clears prior error & completedAt (sequence=4)
       const a2Start = await nodeRepo.beginNextNodeAttempt(runtime, {
         executionId: req.execution.id,
+        expectedExecutionLeaseToken: leaseToken,
         nodeId: 'input-1',
         expectedFailedAttempt: 1,
       });
@@ -457,6 +483,7 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
       const staleComplete = await nodeRepo
         .completeNodeAttempt(runtime, {
           executionId: req.execution.id,
+          expectedExecutionLeaseToken: leaseToken,
           nodeId: 'input-1',
           expectedAttempt: 1,
           output: { stale: true },
@@ -468,6 +495,7 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
       const staleFail = await nodeRepo
         .failNodeAttempt(runtime, {
           executionId: req.execution.id,
+          expectedExecutionLeaseToken: leaseToken,
           nodeId: 'input-1',
           expectedAttempt: 1,
           error: 'stale fail',
@@ -500,6 +528,7 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
       // Attempt 2 completes cleanly (sequence=5) and leaves parent Execution RUNNING
       const a2Complete = await nodeRepo.completeNodeAttempt(runtime, {
         executionId: req.execution.id,
+        expectedExecutionLeaseToken: leaseToken,
         nodeId: 'input-1',
         expectedAttempt: 2,
         output: { query: 'resolved-on-attempt-2' },
@@ -513,15 +542,21 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
       // Terminal COMPLETED node rejects silent restart, retry, fail, or duplicate completion
       for (const invokeRejectedOp of [
         () =>
-          nodeRepo.startNodeAttempt(runtime, { executionId: req.execution.id, nodeId: 'input-1' }),
+          nodeRepo.startNodeAttempt(runtime, {
+            executionId: req.execution.id,
+            expectedExecutionLeaseToken: leaseToken,
+            nodeId: 'input-1',
+          }),
         () =>
           nodeRepo.beginNextNodeAttempt(runtime, {
             executionId: req.execution.id,
+            expectedExecutionLeaseToken: leaseToken,
             nodeId: 'input-1',
           }),
         () =>
           nodeRepo.completeNodeAttempt(runtime, {
             executionId: req.execution.id,
+            expectedExecutionLeaseToken: leaseToken,
             nodeId: 'input-1',
             expectedAttempt: 2,
             output: { overwrite: true },
@@ -529,6 +564,7 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
         () =>
           nodeRepo.failNodeAttempt(runtime, {
             executionId: req.execution.id,
+            expectedExecutionLeaseToken: leaseToken,
             nodeId: 'input-1',
             expectedAttempt: 2,
             error: 'late error',
@@ -546,6 +582,7 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
       // Complete parent execution (sequence=6) -> full shared ordered history across C4A & C4B
       await lifecycleRepo.completeExecution(runtime, {
         executionId: req.execution.id,
+        expectedLeaseToken: leaseToken,
         output: { allDone: true },
       });
 
@@ -574,11 +611,11 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
     });
 
     it('rolls back NodeExecution checkpoint mutation when ExecutionEvent insertion fails inside a transaction', async () => {
-      const runtime = { workerId: 'worker-rollback' };
       const req = await createStartedExecutionInA('rollback-node');
 
-      const initialStart = await nodeRepo.startNodeAttempt(runtime, {
+      const initialStart = await nodeRepo.startNodeAttempt(req.execRuntime, {
         executionId: req.execution.id,
+        expectedExecutionLeaseToken: req.leaseToken,
         nodeId: 'input-1',
         input: { initial: true },
       });
@@ -637,6 +674,8 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
   describe('E. Multi-Client Live PostgreSQL 17 Concurrency', () => {
     it('ensures only 1 of 5 concurrent clients starts a node, finishes a node, or initiates a retry', async () => {
       const req = await createStartedExecutionInA('concurrent-node-races');
+      const ownerRuntime = req.execRuntime;
+      const raceLeaseToken = req.leaseToken;
 
       const repos = await Promise.all(
         Array.from({ length: 5 }, async () => {
@@ -647,13 +686,14 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
         }),
       );
 
-      // 1. 5 clients race startNodeAttempt on input-1
+      // 1. 5 clients race startNodeAttempt on input-1 (sharing the active lease token)
       const startSettled = await Promise.allSettled(
-        repos.map((r, idx) =>
-          r.startNodeAttempt(
-            { workerId: `starter-${idx}` },
-            { executionId: req.execution.id, nodeId: 'input-1' },
-          ),
+        repos.map((r) =>
+          r.startNodeAttempt(ownerRuntime, {
+            executionId: req.execution.id,
+            expectedExecutionLeaseToken: raceLeaseToken,
+            nodeId: 'input-1',
+          }),
         ),
       );
       const startWinners = startSettled.filter(
@@ -680,51 +720,41 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
 
       // 2. 5 clients race fail vs complete on attempt 1 -> strictly 1 winner & losers cannot overwrite
       const terminalSettled = await Promise.allSettled([
-        repos[0]!.completeNodeAttempt(
-          { workerId: 'fin-0' },
-          {
-            executionId: req.execution.id,
-            nodeId: 'input-1',
-            expectedAttempt: 1,
-            output: { ok: 0 },
-          },
-        ),
-        repos[1]!.failNodeAttempt(
-          { workerId: 'fin-1' },
-          {
-            executionId: req.execution.id,
-            nodeId: 'input-1',
-            expectedAttempt: 1,
-            error: 'race fail 1',
-          },
-        ),
-        repos[2]!.completeNodeAttempt(
-          { workerId: 'fin-2' },
-          {
-            executionId: req.execution.id,
-            nodeId: 'input-1',
-            expectedAttempt: 1,
-            output: { ok: 2 },
-          },
-        ),
-        repos[3]!.failNodeAttempt(
-          { workerId: 'fin-3' },
-          {
-            executionId: req.execution.id,
-            nodeId: 'input-1',
-            expectedAttempt: 1,
-            error: 'race fail 3',
-          },
-        ),
-        repos[4]!.completeNodeAttempt(
-          { workerId: 'fin-4' },
-          {
-            executionId: req.execution.id,
-            nodeId: 'input-1',
-            expectedAttempt: 1,
-            output: { ok: 4 },
-          },
-        ),
+        repos[0]!.completeNodeAttempt(ownerRuntime, {
+          executionId: req.execution.id,
+          expectedExecutionLeaseToken: raceLeaseToken,
+          nodeId: 'input-1',
+          expectedAttempt: 1,
+          output: { ok: 0 },
+        }),
+        repos[1]!.failNodeAttempt(ownerRuntime, {
+          executionId: req.execution.id,
+          expectedExecutionLeaseToken: raceLeaseToken,
+          nodeId: 'input-1',
+          expectedAttempt: 1,
+          error: 'race fail 1',
+        }),
+        repos[2]!.completeNodeAttempt(ownerRuntime, {
+          executionId: req.execution.id,
+          expectedExecutionLeaseToken: raceLeaseToken,
+          nodeId: 'input-1',
+          expectedAttempt: 1,
+          output: { ok: 2 },
+        }),
+        repos[3]!.failNodeAttempt(ownerRuntime, {
+          executionId: req.execution.id,
+          expectedExecutionLeaseToken: raceLeaseToken,
+          nodeId: 'input-1',
+          expectedAttempt: 1,
+          error: 'race fail 3',
+        }),
+        repos[4]!.completeNodeAttempt(ownerRuntime, {
+          executionId: req.execution.id,
+          expectedExecutionLeaseToken: raceLeaseToken,
+          nodeId: 'input-1',
+          expectedAttempt: 1,
+          output: { ok: 4 },
+        }),
       ]);
       const terminalWinners = terminalSettled.filter(
         (
@@ -757,21 +787,27 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
       expect(raceEvents[2]?.id).toBe(terminalWinner.event.id);
 
       // 3. Dedicated node 'tx-1': fail attempt 1 then race 5 clients on beginNextNodeAttempt -> strictly 1 reaches attempt 2
-      await nodeRepo.startNodeAttempt(
-        { workerId: 'setup' },
-        { executionId: req.execution.id, nodeId: 'tx-1' },
-      );
-      await nodeRepo.failNodeAttempt(
-        { workerId: 'setup' },
-        { executionId: req.execution.id, nodeId: 'tx-1', expectedAttempt: 1, error: 'retry me' },
-      );
+      await nodeRepo.startNodeAttempt(ownerRuntime, {
+        executionId: req.execution.id,
+        expectedExecutionLeaseToken: raceLeaseToken,
+        nodeId: 'tx-1',
+      });
+      await nodeRepo.failNodeAttempt(ownerRuntime, {
+        executionId: req.execution.id,
+        expectedExecutionLeaseToken: raceLeaseToken,
+        nodeId: 'tx-1',
+        expectedAttempt: 1,
+        error: 'retry me',
+      });
 
       const retrySettled = await Promise.allSettled(
-        repos.map((r, idx) =>
-          r.beginNextNodeAttempt(
-            { workerId: `retrier-${idx}` },
-            { executionId: req.execution.id, nodeId: 'tx-1', expectedFailedAttempt: 1 },
-          ),
+        repos.map((r) =>
+          r.beginNextNodeAttempt(ownerRuntime, {
+            executionId: req.execution.id,
+            expectedExecutionLeaseToken: raceLeaseToken,
+            nodeId: 'tx-1',
+            expectedFailedAttempt: 1,
+          }),
         ),
       );
       const retryWinners = retrySettled.filter(
@@ -803,10 +839,11 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
 
       const results = await Promise.all(
         nodes.map((nodeId, idx) =>
-          nodeRepos[idx]!.startNodeAttempt(
-            { workerId: `parallel-node-${idx}` },
-            { executionId: req.execution.id, nodeId },
-          ),
+          nodeRepos[idx]!.startNodeAttempt(req.execRuntime, {
+            executionId: req.execution.id,
+            expectedExecutionLeaseToken: req.leaseToken,
+            nodeId,
+          }),
         ),
       );
 
@@ -826,19 +863,18 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
       // Concurrent C4A lifecycle completion vs C4B node completion on the same Execution
       const lifecycleConcurrentRepo = new ExecutionLifecycleRepository(clients[0]!);
       const [execRaceResult, nodeRaceResult] = await Promise.allSettled([
-        lifecycleConcurrentRepo.completeExecution(
-          { workerId: 'c4a-concurrent-finisher' },
-          { executionId: req.execution.id, output: { race: true } },
-        ),
-        nodeRepos[1]!.completeNodeAttempt(
-          { workerId: 'c4b-concurrent-finisher' },
-          {
-            executionId: req.execution.id,
-            nodeId: 'tx-1',
-            expectedAttempt: 1,
-            output: { step: 'done' },
-          },
-        ),
+        lifecycleConcurrentRepo.completeExecution(req.execRuntime, {
+          executionId: req.execution.id,
+          expectedLeaseToken: req.leaseToken,
+          output: { race: true },
+        }),
+        nodeRepos[1]!.completeNodeAttempt(req.execRuntime, {
+          executionId: req.execution.id,
+          expectedExecutionLeaseToken: req.leaseToken,
+          nodeId: 'tx-1',
+          expectedAttempt: 1,
+          output: { step: 'done' },
+        }),
       ]);
 
       expect(execRaceResult.status).toBe('fulfilled');
@@ -888,22 +924,28 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
         },
       );
       createdOutboxIds.add(reqB.outboxEventId);
-      await lifecycleRepo.startExecution(runtime, { executionId: reqB.execution.id });
+      const startedB = await lifecycleRepo.startExecution(runtime, {
+        executionId: reqB.execution.id,
+      });
 
-      await nodeRepo.startNodeAttempt(runtime, {
+      await nodeRepo.startNodeAttempt(reqA.execRuntime, {
         executionId: reqA.execution.id,
+        expectedExecutionLeaseToken: reqA.leaseToken,
         nodeId: 'input-1',
       });
-      const txA = await nodeRepo.startNodeAttempt(runtime, {
+      const txA = await nodeRepo.startNodeAttempt(reqA.execRuntime, {
         executionId: reqA.execution.id,
+        expectedExecutionLeaseToken: reqA.leaseToken,
         nodeId: 'tx-1',
       });
-      await nodeRepo.startNodeAttempt(runtime, {
+      await nodeRepo.startNodeAttempt(reqA.execRuntime, {
         executionId: reqA.execution.id,
+        expectedExecutionLeaseToken: reqA.leaseToken,
         nodeId: 'output-1',
       });
       const nodeB = await nodeRepo.startNodeAttempt(runtime, {
         executionId: reqB.execution.id,
+        expectedExecutionLeaseToken: startedB.leaseToken!,
         nodeId: 'input-1',
       });
 
@@ -1020,6 +1062,228 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
           where: { executionId: { in: [reqA.execution.id, reqB.execution.id] } },
         }),
       ).toBe(0);
+    });
+  });
+
+  describe('H. Live Execution Lease Fencing (Stale Worker vs Reclaimed Owner)', () => {
+    it('blocks stale Worker A from start/complete/fail/beginNextNodeAttempt, terminal transitions, and ExecutionEvent appends while Worker B holds reclaimed RUNNING lease', async () => {
+      const workerA = { workerId: `stale-worker-a-${runSuffix}` };
+      const workerB = { workerId: `reclaim-worker-b-${runSuffix}` };
+
+      const createReclaimedExecution = async (tag: string) => {
+        const req = await executionRepo.createExecutionRequest(
+          { actorUserId: userOwnerAId, workspaceId: workspaceAId },
+          {
+            workflowId: workflowAId,
+            workflowVersionId: versionA1Id,
+            input: { tag },
+            idempotencyKey: `c4b-lease-fence-${tag}-${runSuffix}`,
+          },
+        );
+        createdOutboxIds.add(req.outboxEventId);
+        await client.outboxEvent.update({
+          where: { id: req.outboxEventId },
+          data: { status: OutboxStatus.PROCESSED, nextRetryAt: null },
+        });
+        const startA = await lifecycleRepo.startExecution(workerA, {
+          executionId: req.execution.id,
+          leaseDurationMs: 10_000,
+        });
+        return { req, tokenA: startA.leaseToken! };
+      };
+
+      const expireAndReclaim = async (executionId: string) => {
+        await client.execution.update({
+          where: { id: executionId },
+          data: { leaseExpiresAt: new Date(Date.now() - 5_000) },
+        });
+        const reclaimB = await lifecycleRepo.reclaimExpiredExecutionLease(workerB, {
+          executionId,
+          leaseDurationMs: 30_000,
+        });
+        expect(reclaimB.execution.status).toBe(ExecutionStatus.RUNNING);
+        return reclaimB.leaseToken!;
+      };
+
+      // Fixture 1: Stale Worker A attempts startNodeAttempt on unstarted node 'tx-1' after Worker B reclaimed
+      const fixStart = await createReclaimedExecution('start');
+      const tokenBStart = await expireAndReclaim(fixStart.req.execution.id);
+      const eventsBeforeStart = await client.executionEvent.count({
+        where: { executionId: fixStart.req.execution.id },
+      });
+
+      const staleStartErr = await nodeRepo
+        .startNodeAttempt(workerA, {
+          executionId: fixStart.req.execution.id,
+          expectedExecutionLeaseToken: fixStart.tokenA,
+          nodeId: 'tx-1',
+        })
+        .catch((e: unknown) => e);
+      expect(staleStartErr).toBeInstanceOf(NodeExecutionConflictError);
+      expect((staleStartErr as NodeExecutionConflictError).reason).toBe('LEASE_CONFLICT');
+      expect(
+        await client.nodeExecution.findUnique({
+          where: {
+            executionId_nodeId: { executionId: fixStart.req.execution.id, nodeId: 'tx-1' },
+          },
+        }),
+      ).toBeNull();
+      expect(
+        await client.executionEvent.count({ where: { executionId: fixStart.req.execution.id } }),
+      ).toBe(eventsBeforeStart);
+
+      // Missing token rejected at runtime too
+      await expect(
+        nodeRepo.startNodeAttempt(workerB, {
+          executionId: fixStart.req.execution.id,
+          expectedExecutionLeaseToken: undefined as unknown as string,
+          nodeId: 'tx-1',
+        }),
+      ).rejects.toThrow(ValidationFailedError);
+
+      // Worker B legitimate start succeeds
+      const bStart = await nodeRepo.startNodeAttempt(workerB, {
+        executionId: fixStart.req.execution.id,
+        expectedExecutionLeaseToken: tokenBStart,
+        nodeId: 'tx-1',
+      });
+      expect(bStart.nodeExecution.status).toBe(NodeExecutionStatus.RUNNING);
+
+      // Fixture 2: Stale Worker A attempts completeNodeAttempt & failNodeAttempt on RUNNING node 'input-1' at attempt 1
+      const fixRun = await createReclaimedExecution('run');
+      await nodeRepo.startNodeAttempt(workerA, {
+        executionId: fixRun.req.execution.id,
+        expectedExecutionLeaseToken: fixRun.tokenA,
+        nodeId: 'input-1',
+      });
+      const tokenBRun = await expireAndReclaim(fixRun.req.execution.id);
+      const eventsBeforeRun = await client.executionEvent.count({
+        where: { executionId: fixRun.req.execution.id },
+      });
+
+      const staleCompleteErr = await nodeRepo
+        .completeNodeAttempt(workerA, {
+          executionId: fixRun.req.execution.id,
+          expectedExecutionLeaseToken: fixRun.tokenA,
+          nodeId: 'input-1',
+          expectedAttempt: 1,
+          output: { spoofed: true },
+        })
+        .catch((e: unknown) => e);
+      expect(staleCompleteErr).toBeInstanceOf(NodeExecutionConflictError);
+      expect((staleCompleteErr as NodeExecutionConflictError).reason).toBe('LEASE_CONFLICT');
+
+      const staleFailErr = await nodeRepo
+        .failNodeAttempt(workerA, {
+          executionId: fixRun.req.execution.id,
+          expectedExecutionLeaseToken: fixRun.tokenA,
+          nodeId: 'input-1',
+          expectedAttempt: 1,
+          error: 'stale failure',
+        })
+        .catch((e: unknown) => e);
+      expect(staleFailErr).toBeInstanceOf(NodeExecutionConflictError);
+      expect((staleFailErr as NodeExecutionConflictError).reason).toBe('LEASE_CONFLICT');
+
+      // Stale terminal transitions also rejected while Worker B holds lease B
+      const staleExecComplete = await lifecycleRepo
+        .completeExecution(workerA, {
+          executionId: fixRun.req.execution.id,
+          expectedLeaseToken: fixRun.tokenA,
+          output: { spoofed: true },
+        })
+        .catch((e: unknown) => e);
+      expect(staleExecComplete).toBeInstanceOf(ExecutionTransitionConflictError);
+      expect((staleExecComplete as ExecutionTransitionConflictError).reason).toBe('LEASE_CONFLICT');
+
+      const staleExecFail = await lifecycleRepo
+        .failExecution(workerA, {
+          executionId: fixRun.req.execution.id,
+          expectedLeaseToken: fixRun.tokenA,
+          error: 'spoofed fail',
+        })
+        .catch((e: unknown) => e);
+      expect(staleExecFail).toBeInstanceOf(ExecutionTransitionConflictError);
+      expect((staleExecFail as ExecutionTransitionConflictError).reason).toBe('LEASE_CONFLICT');
+
+      const inputAfterStale = await nodeRepo.getNodeExecutionCheckpoint(
+        { actorUserId: userOwnerAId, workspaceId: workspaceAId },
+        fixRun.req.execution.id,
+        'input-1',
+      );
+      expect(inputAfterStale.status).toBe(NodeExecutionStatus.RUNNING);
+      expect(inputAfterStale.attempt).toBe(1);
+      expect(inputAfterStale.output).toBeNull();
+      expect(inputAfterStale.error).toBeNull();
+      expect(
+        await client.executionEvent.count({ where: { executionId: fixRun.req.execution.id } }),
+      ).toBe(eventsBeforeRun);
+
+      // Worker B's lease remains current and Worker B completes input-1 & execution cleanly
+      const execRow = await client.execution.findUniqueOrThrow({
+        where: { id: fixRun.req.execution.id },
+      });
+      expect(execRow.leaseOwner).toBe(workerB.workerId);
+      expect(execRow.leaseToken).toBe(tokenBRun);
+      expect(execRow.status).toBe(ExecutionStatus.RUNNING);
+
+      const bComplete = await nodeRepo.completeNodeAttempt(workerB, {
+        executionId: fixRun.req.execution.id,
+        expectedExecutionLeaseToken: tokenBRun,
+        nodeId: 'input-1',
+        expectedAttempt: 1,
+        output: { valid: true },
+      });
+      expect(bComplete.nodeExecution.status).toBe(NodeExecutionStatus.COMPLETED);
+
+      // Fixture 3: Stale Worker A attempts beginNextNodeAttempt on FAILED node 'input-1' after Worker B reclaimed
+      const fixRetry = await createReclaimedExecution('retry');
+      await nodeRepo.startNodeAttempt(workerA, {
+        executionId: fixRetry.req.execution.id,
+        expectedExecutionLeaseToken: fixRetry.tokenA,
+        nodeId: 'input-1',
+      });
+      await nodeRepo.failNodeAttempt(workerA, {
+        executionId: fixRetry.req.execution.id,
+        expectedExecutionLeaseToken: fixRetry.tokenA,
+        nodeId: 'input-1',
+        expectedAttempt: 1,
+        error: 'first attempt failed',
+      });
+      const tokenBRetry = await expireAndReclaim(fixRetry.req.execution.id);
+      const eventsBeforeRetry = await client.executionEvent.count({
+        where: { executionId: fixRetry.req.execution.id },
+      });
+
+      const staleRetryErr = await nodeRepo
+        .beginNextNodeAttempt(workerA, {
+          executionId: fixRetry.req.execution.id,
+          expectedExecutionLeaseToken: fixRetry.tokenA,
+          nodeId: 'input-1',
+          expectedFailedAttempt: 1,
+        })
+        .catch((e: unknown) => e);
+      expect(staleRetryErr).toBeInstanceOf(NodeExecutionConflictError);
+      expect((staleRetryErr as NodeExecutionConflictError).reason).toBe('LEASE_CONFLICT');
+      const retryCheckpointAfterStale = await nodeRepo.getNodeExecutionCheckpoint(
+        { actorUserId: userOwnerAId, workspaceId: workspaceAId },
+        fixRetry.req.execution.id,
+        'input-1',
+      );
+      expect(retryCheckpointAfterStale.status).toBe(NodeExecutionStatus.FAILED);
+      expect(retryCheckpointAfterStale.attempt).toBe(1);
+      expect(
+        await client.executionEvent.count({ where: { executionId: fixRetry.req.execution.id } }),
+      ).toBe(eventsBeforeRetry);
+
+      const bRetry = await nodeRepo.beginNextNodeAttempt(workerB, {
+        executionId: fixRetry.req.execution.id,
+        expectedExecutionLeaseToken: tokenBRetry,
+        nodeId: 'input-1',
+        expectedFailedAttempt: 1,
+      });
+      expect(bRetry.nodeExecution.status).toBe(NodeExecutionStatus.RUNNING);
+      expect(bRetry.nodeExecution.attempt).toBe(2);
     });
   });
 });

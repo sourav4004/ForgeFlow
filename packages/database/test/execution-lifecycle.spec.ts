@@ -7,9 +7,11 @@ import {
   canTransitionExecutionStatus,
   ConflictError,
   DEFAULT_EXECUTION_ERROR_CODE,
+  DEFAULT_EXECUTION_LEASE_DURATION_MS,
   DEFAULT_PAGE_LIMIT,
   DEFERRED_EXECUTION_STATUSES,
   EXECUTION_EVENT_PAYLOAD_VERSION,
+  EXECUTION_LEASE_RECLAIMED_EVENT_TYPE,
   EXECUTION_LIFECYCLE_EVENT_TYPES,
   ExecutionEventRepository,
   ExecutionLifecycleRepository,
@@ -18,17 +20,21 @@ import {
   getExecutionLifecycleEventType,
   isTerminalExecutionStatus,
   MAX_EXECUTION_ERROR_CODE_LENGTH,
+  MAX_EXECUTION_LEASE_DURATION_MS,
   MAX_EXECUTION_OUTPUT_BYTES,
   MAX_EXECUTION_OUTPUT_DEPTH,
   MAX_PAGE_LIMIT,
   MAX_WORKER_ID_LENGTH,
+  MIN_EXECUTION_LEASE_DURATION_MS,
   parseAndSanitizeExecutionError,
   parseAndValidateExecutionOutput,
   PERMITTED_EXECUTION_TRANSITIONS,
   Prisma,
   ResourceNotFoundError,
   TERMINAL_EXECUTION_STATUSES,
+  validateExecutionLeaseDurationMs,
   validateExecutionRuntimeContext,
+  validateExpectedExecutionLeaseToken,
   ValidationFailedError,
   WorkspaceRole,
   type CompleteExecutionInput,
@@ -397,9 +403,12 @@ describe('ExecutionLifecycleRepository & ExecutionEventRepository (mocked unit b
     );
     expect(txMissing.execution.update).not.toHaveBeenCalled();
 
-    await expect(repo.completeExecution(runtime, { executionId: 'exec-1' })).rejects.toThrow(
-      ExecutionTransitionConflictError,
-    );
+    await expect(
+      repo.completeExecution(runtime, {
+        executionId: 'exec-1',
+        expectedLeaseToken: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      }),
+    ).rejects.toThrow(ExecutionTransitionConflictError);
     expect(txInvalidCompleted.execution.update).not.toHaveBeenCalled();
     expect(txInvalidCompleted.executionEvent.create).not.toHaveBeenCalled();
   });
@@ -427,5 +436,57 @@ describe('ExecutionLifecycleRepository & ExecutionEventRepository (mocked unit b
     await expect(repoCrossTenant.getExecutionEvent(actor, 'exec-1', 'evt-other')).rejects.toThrow(
       ResourceNotFoundError,
     );
+  });
+
+  it('validates worker execution lease durations, tokens, and fencing conflicts cleanly', async () => {
+    expect(validateExecutionLeaseDurationMs(undefined)).toBe(DEFAULT_EXECUTION_LEASE_DURATION_MS);
+    expect(validateExecutionLeaseDurationMs(MIN_EXECUTION_LEASE_DURATION_MS)).toBe(
+      MIN_EXECUTION_LEASE_DURATION_MS,
+    );
+    expect(validateExecutionLeaseDurationMs(MAX_EXECUTION_LEASE_DURATION_MS)).toBe(
+      MAX_EXECUTION_LEASE_DURATION_MS,
+    );
+    for (const badMs of [0, -5, 999, MAX_EXECUTION_LEASE_DURATION_MS + 1, 1.5, '1000']) {
+      expect(() => validateExecutionLeaseDurationMs(badMs)).toThrow(ValidationFailedError);
+    }
+
+    expect(() => validateExpectedExecutionLeaseToken('not-a-uuid')).toThrow(ValidationFailedError);
+    expect(EXECUTION_LEASE_RECLAIMED_EVENT_TYPE).toBe('EXECUTION_LEASE_RECLAIMED');
+
+    const staleToken = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const txStaleComplete = {
+      $queryRaw: vi.fn().mockResolvedValueOnce([
+        {
+          id: 'exec-1',
+          workspaceId: 'ws-1',
+          workflowId: 'wf-1',
+          workflowVersionId: 'ver-1',
+          status: ExecutionStatus.RUNNING,
+          triggerType: 'MANUAL',
+          leaseOwner: 'worker-other',
+          leaseToken: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+          leaseExpiresAt: new Date(Date.now() + 60_000),
+          isLeaseActive: true,
+          dbNow: new Date(),
+        },
+      ]),
+      execution: { update: vi.fn() },
+      executionEvent: { create: vi.fn() },
+    };
+
+    const repo = new ExecutionLifecycleRepository({
+      $transaction: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) => cb(txStaleComplete)),
+    } as unknown as PrismaClient);
+
+    const conflictErr = await repo
+      .completeExecution(runtime, {
+        executionId: 'exec-1',
+        expectedLeaseToken: staleToken,
+        output: { ok: true },
+      })
+      .catch((e: unknown) => e);
+    expect(conflictErr).toBeInstanceOf(ExecutionTransitionConflictError);
+    expect((conflictErr as ExecutionTransitionConflictError).reason).toBe('LEASE_CONFLICT');
+    expect(txStaleComplete.execution.update).not.toHaveBeenCalled();
   });
 });
