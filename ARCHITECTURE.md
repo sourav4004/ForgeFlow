@@ -23,16 +23,16 @@ The FlowForge AI architecture adheres to nine foundational engineering principle
 
 ---
 
-## 2. Current Implemented Architecture (Phase 3B-B Baseline)
+## 2. Current Implemented Architecture (Phase 3C Baseline)
 
-The repository implements Phase 1 Engineering Foundation, Phase 2A Shared Contracts & Node Configurations, Phase 2B Workflow Graph Core & DAG Publish-Readiness, Phase 2C PostgreSQL 17 Migrations & Repository Layer, Phase 3A Deterministic Linear Execution Runtime (`INPUT -> TRANSFORM -> OUTPUT`), Phase 3B-A User Authentication & Trusted Actor Guard, and Phase 3B-B Functional Backend APIs (`apps/api` workspace, workflow draft, publishing, and execution persistence endpoints). Distributed BullMQ/Redis outbox relay & queue consumers, branching DAG scheduling, LLM/MCP node execution, workspace invitations, approval HTTP endpoints, and SSE streams remain deferred to Phase 3C+ and Phase 4.
+The repository implements Phase 1 Engineering Foundation, Phase 2A Shared Contracts & Node Configurations, Phase 2B Workflow Graph Core & DAG Publish-Readiness, Phase 2C PostgreSQL 17 Migrations & Repository Layer, Phase 3A Deterministic Linear Execution Runtime (`INPUT -> TRANSFORM -> OUTPUT`), Phase 3B-A User Authentication & Trusted Actor Guard, Phase 3B-B Functional Backend APIs (`apps/api` workspace, workflow draft, publishing, and execution persistence endpoints), and Phase 3C Functional Web Console (`apps/web` authenticated workflow authoring, visual linear DAG canvas, immutable version viewer, and execution initiation UI). Distributed BullMQ/Redis outbox relay & queue consumers, branching DAG scheduling, LLM/MCP node execution, workspace invitations, approval HTTP endpoints, full React Flow 7-node UI, and SSE streams remain deferred to Phase 3D+ and Phase 4.
 
 ```mermaid
 flowchart LR
     subgraph Monorepo["FlowForge AI Monorepo (pnpm workspaces + Turborepo)"]
         direction TB
         subgraph Apps["Applications (apps/)"]
-            WEB["@flowforge/web<br/>Next.js 16.4.5<br/>Port 3000<br/>(Static Homepage)"]
+            WEB["@flowforge/web<br/>Next.js 16.4.5<br/>Port 3000<br/>(Functional Workflow Console)"]
             API["@flowforge/api<br/>NestJS 12.3.2<br/>Port 4000<br/>(/api/v1 Auth, Workspaces, Workflows, Executions)"]
             WORKER["@flowforge/worker<br/>Node.js 26 ESM<br/>(Phase 3A Linear Runtime + Demo CLI)"]
         end
@@ -46,6 +46,9 @@ flowchart LR
 
     API -->|workspace:*| CONTRACTS
     API -->|workspace:*| DATABASE
+    WEB -->|workspace:*| CONTRACTS
+    WEB -->|workspace:*| WORKFLOW_CORE
+    WEB -->|HTTP + Cookie/Bearer| API
     WORKFLOW_CORE -->|workspace:*| CONTRACTS
     DATABASE -->|workspace:*| CONTRACTS
     DATABASE -->|workspace:*| WORKFLOW_CORE
@@ -56,7 +59,7 @@ flowchart LR
 
 ### 2.1 Implemented & Verified Components
 
-- **`apps/web`**: Next.js 16.4.5 App Router application with React 19.3.1. Serves a static homepage foundation on port 3000. Verified via Next.js Turbopack production builds, TypeScript checking, and ESLint.
+- **`apps/web`**: Next.js 16.4.5 App Router application with React 19.3.1 serving a functional authenticated workflow console on port 3000 (`/`, `/login`, `/register`, `/app`, `/app/workspaces`, `/app/workflows`, `/app/workflows/[workflowId]`, `/app/workflows/[workflowId]/versions/[versionId]`, `/app/executions`, `/app/executions/[executionId]`). Stores short-lived access JWTs strictly in memory, restores sessions via `HttpOnly` refresh cookies (`credentials: 'include'`) with single-flight `/auth/refresh` deduplication, provides a modular SVG+HTML visual workflow editor for `INPUT`, `TRANSFORM`, and `OUTPUT` nodes consuming `@flowforge/contracts` & `@flowforge/workflow-core`, respects `OWNER`/`ADMIN`/`MEMBER` permissions, displays immutable `WorkflowVersion` snapshots, and initiates `PENDING` executions using mandatory `Idempotency-Key` headers. Verified via Vitest + React Testing Library, TypeScript checks, ESLint, Next.js Turbopack builds, and live browser testing against `@flowforge/api`.
 - **`apps/api`**: NestJS 12.3.2 application operating under NodeNext ESM on port 4000 with global prefix `api/v1`, exposing public `GET /api/v1/health`, Phase 3B-A authentication endpoints (`/api/v1/auth/*`), and Phase 3B-B tenant-scoped REST APIs (`/api/v1/workspaces`, `/workflows`, `/publish`, `/versions`, `/executions`, `/executions/:executionId/events`) with strict Zod validation, `Idempotency-Key` execution deduplication (`HTTP 202` returning `PENDING` `Execution` + transactional `OutboxEvent` without synchronous worker execution), Argon2id password hashing, HS256 access JWTs, `Origin`/CORS allowlisting (including `Idempotency-Key`), `JwtAuthGuard`, `@CurrentActor()`, `WORKSPACE_PERMISSION_MATRIX` enforcement (`OWNER`/`ADMIN` mutating & starting executions, `MEMBER` read-only), and `SanitizedHttpExceptionFilter`.
 - **`apps/worker`**: Standalone Node.js 26 ESM worker implementing Phase 3A's `DeterministicWorkflowRunner` (`@flowforge/worker/runtime`), linear preflight graph planner (`planPhase3ALinearWorkflow`), pure `InputNodeExecutor`, declarative `TransformNodeExecutor` (`json_pick`, `json_set`, `template_string`, `math_op`), and `OutputNodeExecutor`, atomic C4A admission control, C4B per-node checkpoints, and a guarded local PostgreSQL demo CLI (`pnpm --filter @flowforge/worker demo` strictly targeting `FLOWFORGE_DEMO_DATABASE_URL` / `flowforge_dev`) alongside the `src/main.ts` process scaffold.
 - **`packages/contracts`**: Framework-independent shared contract package exporting health probes, authentication Zod schemas/DTOs (`RegisterRequestSchema`, `LoginRequestSchema`, `AuthTokenResponse`, `AuthUserDto`, `AuthenticatedActorDto`, `normalizeAuthEmail`), workflow graph/node config schemas, and configuration validation helpers.
@@ -64,12 +67,12 @@ flowchart LR
 - **`packages/database`**: Standalone PostgreSQL 17 database package (`prisma/schema.prisma`, `prisma.config.ts`, `4` applied migrations, `@prisma/adapter-pg`, URL safety guards) exporting `11` domain models (`User` including nullable `passwordHash`, `AuthSession`, `Workspace`, `WorkspaceMember`, `Workflow`, `WorkflowVersion`, `Execution`, `NodeExecution`, `ExecutionEvent`, `ApprovalRequest`, `OutboxEvent`), `5` enums, `WORKSPACE_PERMISSION_MATRIX`, `AuthRepository`, `WorkspaceRepository`, `WorkflowRepository`, `WorkflowPublicationRepository`, `ExecutionRepository`, `OutboxDeliveryRepository`, `ExecutionLifecycleRepository`, `ExecutionEventRepository`, `NodeExecutionRepository`, and `ApprovalRepository`.
 - **Tooling & Orchestration**: pnpm 12.16.1 workspaces, Turborepo 2.11.10 task pipeline, TypeScript 6.0.3 strict base, ESLint 10.14.0 flat config, Prettier 3.9.10, and Prisma 7.9.1.
 
-### 2.2 Current Limitations (Deferred to Phase 3B-B+ & Phase 4)
+### 2.2 Current Limitations (Deferred to Phase 3D+ & Phase 4)
 
 - **Queue / Cache & Relay Dispatch**: No Redis connection, BullMQ job producer/consumer, or automated outbox polling relay runs yet (`OutboxDeliveryRepository` provides persistence primitives only).
-- **General DAG Execution**: Only linear `INPUT -> TRANSFORM -> OUTPUT` graphs are executable in Phase 3A; `CONDITION` branching, joins, parallel scheduling, automatic node retries, durable `RUNNING` execution leases, `LLM`, `MCP_TOOL`, and `WAITING_FOR_APPROVAL` pause/resume remain deferred to Phase 3B+.
-- **Workflow / Workspace HTTP APIs & Deferred Capabilities**: SSE execution event streaming, workspace invitations/member management, approval decision HTTP endpoints, password reset email delivery, email verification, OAuth/SSO, MFA, and Redis-backed distributed rate limiting (`@nestjs/throttler` currently runs process-local in memory) remain deferred to Phase 3C+ and Phase 4. `POST .../executions` persists `PENDING` `Execution` + `OutboxEvent` records awaiting future asynchronous outbox relay / worker dispatch.
-- **Frontend Canvas**: `apps/web` serves the static foundation page and does not yet call `apps/api`.
+- **General DAG Execution**: Only linear `INPUT -> TRANSFORM -> OUTPUT` graphs are executable in Phase 3A; `CONDITION` branching, joins, parallel scheduling, automatic node retries, durable `RUNNING` execution leases, `LLM`, `MCP_TOOL`, and `WAITING_FOR_APPROVAL` pause/resume remain deferred to Phase 3D+.
+- **Workflow / Workspace HTTP APIs & Deferred Capabilities**: SSE execution event streaming, workspace invitations/member management, approval decision HTTP endpoints, password reset email delivery, email verification, OAuth/SSO, MFA, and Redis-backed distributed rate limiting (`@nestjs/throttler` currently runs process-local in memory) remain deferred to Phase 3D+ and Phase 4. `POST .../executions` persists `PENDING` `Execution` + `OutboxEvent` records awaiting future asynchronous outbox relay / worker dispatch.
+- **Frontend Canvas Scope**: Phase 3C provides interactive visual authoring for `INPUT`, `TRANSFORM`, and `OUTPUT` nodes (other node kinds are preserved read-only on canvas). Full React Flow (`@xyflow/react`) 7-node UI, SSE real-time execution streaming, and in-app human approval decision UI remain scheduled for Phase 4.
 
 ---
 

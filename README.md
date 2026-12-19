@@ -2,7 +2,13 @@
 
 Multi-tenant workflow automation platform built in TypeScript, combining strict Zod graph contracts, static DAG publish-readiness verification, transactional PostgreSQL 17 persistence, and a deterministic worker runtime.
 
-## What Works Today (Phase 3A + Phase 3B-A + Phase 3B-B)
+## What Works Today (Phase 3A + Phase 3B-A + Phase 3B-B + Phase 3C)
+
+- **Functional Web Console & Visual Editor (`@flowforge/web`, Phase 3C)**: Next.js 16 + React 19 application on port `3000` integrated with `@flowforge/api`, `@flowforge/contracts`, and `@flowforge/workflow-core`:
+  - **Authentication & Sessions**: Registration (`/register`), login (`/login`), and sign-out backed by short-lived in-memory access JWTs + `HttpOnly` refresh cookies (`credentials: 'include'`), single-flight concurrent `/auth/refresh` deduplication on page reload/`401` retry, protected `/app/*` routes, and safe internal redirect normalization.
+  - **Workspaces & Overview**: Tenant workspace discovery/switching (`OWNER`/`ADMIN`/`MEMBER` role badges, active selection scoped cleanly) and workspace creation (`/app/workspaces`), plus live Overview dashboard metrics and recent activity (`/app`).
+  - **Workflows, Visual Draft Canvas & Immutable Snapshots**: Workflow creation (starter `INPUT -> TRANSFORM -> OUTPUT` pipeline, empty graph, or uninitialized SQL `NULL` draft) (`/app/workflows`), modular interactive SVG+HTML workflow editor (`/app/workflows/:workflowId`) supporting adding/moving/removing/connecting `INPUT`, declarative `TRANSFORM` (`json_pick`, `json_set`, `template_string`, `math_op`), and `OUTPUT` nodes with live `WorkflowGraphSchema` + `validateWorkflowPublishReadiness` diagnostics, explicit `Clear Draft` (`null`), draft saving (`PATCH`), role-gated read-only `MEMBER` enforcement, transactional publishing (`201 created` vs `200 reused_latest`), and read-only version snapshot inspection (`/app/workflows/:workflowId/versions/:versionId`).
+  - **Execution Initiation & Event Timeline**: Mandatory client `Idempotency-Key` request launcher (with automatic key rotation on input/version changes and `409` conflict reporting) returning `HTTP 202`, workspace/workflow execution filtering and pagination (`/app/executions`), and detail + sequence-ordered `ExecutionEvent` timeline views (`/app/executions/:executionId`) displaying explicit `PENDING` awaiting-outbox-dispatch notices rather than simulated completion.
 
 - **Authentication & Sessions (`@flowforge/api`, Phase 3B-A)**: Email/password registration (`POST /api/v1/auth/register`) with Argon2id hashing, credential verification (`POST /api/v1/auth/login`), short-lived `HS256` JWT access tokens, HttpOnly opaque refresh cookies (`Path=/api/v1/auth`) backed by PostgreSQL `AuthSession` rotation and reuse-triggered family revocation (`POST /api/v1/auth/refresh`, `POST /api/v1/auth/logout`), Origin/Referer validation with non-wildcard CORS, process-local in-memory rate limiting, and `GET /api/v1/auth/me` via `JwtAuthGuard` + `@CurrentActor()`.
 - **Functional Backend APIs (`@flowforge/api`, Phase 3B-B)**: Bearer-authenticated, workspace-scoped REST endpoints using `@flowforge/database` repositories:
@@ -12,7 +18,7 @@ Multi-tenant workflow automation platform built in TypeScript, combining strict 
   - Role matrix (`WORKSPACE_PERMISSION_MATRIX`): `OWNER` and `ADMIN` can mutate drafts, publish versions, and start executions (`execution:start`); `MEMBER` is read-only (`workspace:read`, `workflow:list`, `workflow:read`, `execution:read`). Non-members and missing workspace IDs fail closed with HTTP `403`.
 - **Tenant-Safe Persistence & Publishing (`@flowforge/database`)**: Workspace creation & isolation, role-gated draft CRUD (`OWNER`/`ADMIN`/`MEMBER`), immutable `WorkflowVersion` snapshots, atomic `Execution` + `OutboxEvent` creation, leased outbox claiming, `ExecutionLifecycle` transitions, per-node checkpoints, and `ApprovalRequest` audit persistence.
 - **Deterministic Linear Runtime (`@flowforge/worker/runtime`, Phase 3A)**: Preflights pinned `WorkflowVersion.definition` before `PENDING -> RUNNING` admission, enforces atomic single-winner execution admission, evaluates `INPUT` fields/defaults, declarative `TRANSFORM` rules (`json_pick`, `json_set`, `template_string`, `math_op`), and `OUTPUT` payload mappings, persists `NodeExecution` checkpoints and sequential `ExecutionEvent` history, and writes computed `Execution.output`.
-- **Deferred to Phase 3C+ & Phase 4**: Asynchronous outbox relay / BullMQ+Redis dispatch (API execution creation leaves `Execution` and `OutboxEvent` in `PENDING`), workspace member invitations, SSE live streaming, password reset emails, email verification, OAuth/SSO, MFA, general DAG branching/parallelism (`CONDITION`), join synchronization, durable `RUNNING` worker leases, LLM/MCP node execution, approval HTTP endpoints / pause-resume (`WAITING_FOR_APPROVAL`), and visual React Flow UI.
+- **Deferred to Phase 3D+ & Phase 4**: Asynchronous outbox relay / BullMQ+Redis dispatch (API execution creation leaves `Execution` and `OutboxEvent` in `PENDING`), workspace member invitations, SSE live streaming, password reset emails, email verification, OAuth/SSO, MFA, general DAG branching/parallelism (`CONDITION`), join synchronization, durable `RUNNING` worker leases, LLM/MCP node execution, approval HTTP endpoints / pause-resume (`WAITING_FOR_APPROVAL`), and full React Flow (`@xyflow/react`) 7-node visual canvas + live approval decision UI.
 
 ## Architecture Overview
 
@@ -28,7 +34,7 @@ flowchart LR
     subgraph Runtime["Apps"]
         API["@flowforge/api<br/>NestJS 12 (Auth, Workspaces, Workflows, Executions)"]
         WRK["@flowforge/worker<br/>DeterministicWorkflowRunner & Demo CLI"]
-        WEB["@flowforge/web<br/>Next.js 16 Scaffold"]
+        WEB["@flowforge/web<br/>Next.js 16 Functional Console"]
     end
 
     PG[("PostgreSQL 17<br/>flowforge_dev / flowforge_test")]
@@ -38,6 +44,9 @@ flowchart LR
     C --> WRK
     W --> WRK
     C --> API
+    C --> WEB
+    W --> WEB
+    WEB -->|HTTP + Credentials| API
     API --> PG
     WRK --> PG
 ```
@@ -148,6 +157,27 @@ Body:    { "workflowVersionId": "<versionId>", "input": { "repository": "flowfor
 ```
 
 > **Note**: `POST .../executions` persists `Execution (PENDING)` + `OutboxEvent (PENDING)` atomically and returns `202 Accepted` without executing workflow nodes synchronously inside the HTTP request. Error responses return consistent sanitized JSON (`400`, `401`, `403`, `404`, `409`, `413`, `429`, `500`) without SQL or stack trace disclosure.
+
+### 4. Start the FlowForge Web Console Locally
+
+Configure the web API base URL (see [`apps/web/.env.example`](./apps/web/.env.example)) and run `@flowforge/web` on `http://localhost:3000` alongside `@flowforge/api` on `http://localhost:4000` (with `AUTH_TRUSTED_ORIGINS=http://localhost:3000`):
+
+```powershell
+# PowerShell example targeting the local API on http://localhost:4000/api/v1
+$env:NEXT_PUBLIC_API_BASE_URL="http://localhost:4000/api/v1"
+pnpm --filter @flowforge/web dev
+```
+
+Or run the compiled production web build:
+
+```powershell
+$env:NEXT_PUBLIC_API_BASE_URL="http://localhost:4000/api/v1"
+pnpm --filter @flowforge/web build
+pnpm --filter @flowforge/web start
+```
+
+- **Session Model**: Access JWTs stay strictly in browser memory (never `localStorage`/`sessionStorage`), while `HttpOnly` refresh cookies (`credentials: 'include'`) restore sessions on reload with single-flight `/auth/refresh` deduplication.
+- **Editor & Execution Boundaries**: Phase 3C's visual canvas supports creating, connecting, and editing `INPUT`, declarative `TRANSFORM`, and `OUTPUT` nodes (other node kinds are preserved read-only on canvas). Initiating an execution submits `Idempotency-Key` and displays the honest `PENDING` awaiting-outbox-dispatch state until a background relay/worker is introduced.
 
 ## Technologies Used
 

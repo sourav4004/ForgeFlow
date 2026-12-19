@@ -225,9 +225,11 @@ flowchart TD
 
 ---
 
-## 7. Phase 4 — Visual Workflow Editor, Flagship Demo & Hardening
+## 7. Phase 3C UI Foundation & Phase 4 — Full Visual Canvas, Demo & Hardening
 
-**Objective**: Deliver the visual React Flow workflow canvas, real-time execution monitoring, approval UI, complete the GitHub PR Review Automation demo, containerize services with Docker, and harden for production readiness.
+**Predecessor Delivery — Milestone 3C (Completed)**: Delivered functional Next.js product interface (`apps/web`) integrated with `apps/api` (`/api/v1`), `@flowforge/contracts`, and `@flowforge/workflow-core`: credential auth with in-memory access JWT + `HttpOnly` refresh cookie restoration, multi-workspace selector & creation, live workspace overview dashboard, workflow creation, modular SVG+HTML visual graph editor (`INPUT`, declarative `TRANSFORM`, and `OUTPUT` nodes with live publish-readiness diagnostics), transactional publish & immutable version snapshot inspector, and `Idempotency-Key` HTTP `202` execution launch & event timeline viewer (honestly rendering `PENDING` awaiting-outbox-dispatch status).
+
+**Phase 4 Objective**: Upgrade to full React Flow (`@xyflow/react`) support for all 7 node kinds (`CONDITION`, `LLM`, `MCP_TOOL`, `APPROVAL`), real-time SSE execution monitoring, approval UI, complete the GitHub PR Review Automation demo, containerize services with Docker, and harden for production readiness.
 
 ### Workstream Breakdown:
 

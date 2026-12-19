@@ -82,6 +82,9 @@ jobs:
       - name: Typecheck database tests
         run: pnpm --filter @flowforge/database typecheck:test
 
+      - name: Typecheck web tests
+        run: pnpm --filter @flowforge/web typecheck:test
+
       - name: Run automated test suite
         run: pnpm run test
 

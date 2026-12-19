@@ -1389,6 +1389,63 @@ To maintain technical integrity and prevent false assumptions, verification evid
   - `execution:start` enforces `WORKSPACE_PERMISSION_MATRIX` allowing `OWNER` and `ADMIN` while denying `MEMBER` (`HTTP 403`).
   - Workspace invitations/member management, SSE event streaming, and approval HTTP endpoints remain deferred.
 
+### Milestone 3C — Functional Frontend Console, Auth Sessions & Modular Workflow Editor
+
+- **Date**: 2026-12-13
+- **Status**: `COMPLETED` (Live Browser E2E Skipped — Chrome DevTools Blocked)
+- **Scope**: Transform `apps/web` (`@flowforge/web`) from its Phase 1 static landing page into a functional authenticated Next.js 16 + React 19 workflow orchestration console integrated with `@flowforge/api` (`/api/v1`), `@flowforge/contracts`, and `@flowforge/workflow-core`.
+- **Files Created**:
+  - `apps/web/.env.example`
+  - `apps/web/tsconfig.test.json`
+  - `apps/web/vitest.config.ts`
+  - `apps/web/src/lib/config.ts`
+  - `apps/web/src/lib/errors.ts`
+  - `apps/web/src/lib/api-client.ts`
+  - `apps/web/src/lib/auth-context.tsx`
+  - `apps/web/src/lib/workspace-context.tsx`
+  - `apps/web/src/lib/formatters.ts`
+  - `apps/web/src/components/ui.tsx`
+  - `apps/web/src/components/AppShell.tsx`
+  - `apps/web/src/components/WorkspaceCreatorForm.tsx`
+  - `apps/web/src/components/ExecutionLaunchCard.tsx`
+  - `apps/web/src/components/editor/graph-operations.ts`
+  - `apps/web/src/components/editor/ValueBindingEditor.tsx`
+  - `apps/web/src/components/editor/NodeConfigInspector.tsx`
+  - `apps/web/src/components/editor/WorkflowCanvas.tsx`
+  - `apps/web/src/components/editor/WorkflowEditor.tsx`
+  - `apps/web/src/app/login/page.tsx`
+  - `apps/web/src/app/register/page.tsx`
+  - `apps/web/src/app/app/layout.tsx`
+  - `apps/web/src/app/app/page.tsx`
+  - `apps/web/src/app/app/workspaces/page.tsx`
+  - `apps/web/src/app/app/workflows/page.tsx`
+  - `apps/web/src/app/app/workflows/[workflowId]/page.tsx`
+  - `apps/web/src/app/app/workflows/[workflowId]/versions/[versionId]/page.tsx`
+  - `apps/web/src/app/app/executions/page.tsx`
+  - `apps/web/src/app/app/executions/[executionId]/page.tsx`
+  - `apps/web/test/setup.ts`
+  - `apps/web/test/api-client-and-auth.spec.tsx`
+  - `apps/web/test/workspaces-and-overview.spec.tsx`
+  - `apps/web/test/workflow-editor.spec.tsx`
+  - `apps/web/test/workflows-and-executions.spec.tsx`
+- **Files Modified**:
+  - `apps/web/package.json`
+  - `apps/web/next.config.ts`
+  - `apps/web/tsconfig.json`
+  - `apps/web/src/app/globals.css`
+  - `apps/web/src/app/layout.tsx`
+  - `apps/web/src/app/page.tsx`
+  - `pnpm-lock.yaml`
+  - `.github/workflows/ci.yml`
+  - `README.md`, `ARCHITECTURE.md`, `DEVELOPMENT_PLAN.md`, `DEVELOPMENT_LOG.md`, `CHANGELOG.md`
+- **Verification**: `[AGENT-LOCAL]`
+  - Offline workspace quality gates (`format:check`, `lint:root`, `lint`, `typecheck`, `@flowforge/web typecheck:test`, `turbo run build --force`, and `turbo run test --force --concurrency=1`) verified across all packages (`43` files / `1013` offline tests including `4` files / `13` Vitest + React Testing Library tests in `@flowforge/web`).
+  - Live interactive Chrome E2E verification against running `@flowforge/api` (`http://localhost:4000/api/v1`) and `@flowforge/web` (`http://localhost:3000`, Next.js server ready in `1450ms`) was attempted via `chrome_devtools` MCP and blocked (`DevToolsActivePort` file absent at `C:\Users\100ra\AppData\Local\Google\Chrome\User Data\DevToolsActivePort`); skipped per developer instruction after stopping temporary local servers.
+- **Known Limitations**:
+  - Interactive visual editor authoring covers `INPUT`, declarative `TRANSFORM` (`json_pick`, `json_set`, `template_string`, `math_op`), and `OUTPUT` nodes (other node kinds are preserved read-only on canvas).
+  - Execution requests submit mandatory `Idempotency-Key` headers, handle `HTTP 202`, and honestly render `PENDING` awaiting-outbox-dispatch notices without simulated execution progress until async BullMQ/Redis outbox dispatch is added.
+  - Full React Flow (`@xyflow/react`) 7-node canvas, SSE live streaming, approval decision UI, workspace invitations, and live Chrome E2E verification remain unverified in Chrome / deferred to Phase 3D+ and Phase 4.
+
 ---
 
 ## 4. Upcoming Work
