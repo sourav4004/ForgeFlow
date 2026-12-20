@@ -124,7 +124,7 @@ export function WorkflowEditor({
             <StatusBadge label="Read-Only Canvas (MEMBER)" />
           )}
           <span className="ff-help">
-            Supported Phase 3C nodes: INPUT, TRANSFORM, OUTPUT (linear runtime subset).
+            Supported nodes: INPUT, TRANSFORM, LLM (Gemini), OUTPUT (linear runtime subset).
           </span>
         </div>
 
@@ -137,7 +137,7 @@ export function WorkflowEditor({
             <StatusBadge label="Needs Completion Before Publish" tone="warning" />
           )}
           {validation.phase3ALinearCompatible ? (
-            <StatusBadge label="Phase 3A Linear Ready" tone="accent" />
+            <StatusBadge label="Linear Runtime Ready" tone="accent" />
           ) : null}
           {dirty ? <StatusBadge label="Unsaved Changes" tone="warning" /> : null}
 

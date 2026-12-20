@@ -134,7 +134,7 @@ describe('Phase 3C Graph Operations & Workflow Editor', () => {
 
     // Graph should now be publish-ready & Phase 3A linear compatible
     expect(await screen.findByText('Publish Ready')).toBeInTheDocument();
-    expect(screen.getByText('Phase 3A Linear Ready')).toBeInTheDocument();
+    expect(screen.getByText('Linear Runtime Ready')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Save Draft' }));
     await waitFor(() => {

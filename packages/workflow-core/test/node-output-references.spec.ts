@@ -121,8 +121,7 @@ describe('validateWorkflowNodeOutputReferences', () => {
         ],
       };
       const llmConfig: LlmNodeConfig = {
-        provider: 'openai',
-        model: 'gpt-4o',
+        provider: 'gemini',
         prompt: {
           type: 'reference',
           reference: { source: 'node_output', nodeId: 't_1', path: ['promptText'] },

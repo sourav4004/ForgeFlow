@@ -50,13 +50,11 @@ describe('Workflow-Level Node Configuration Validation and Diagnostics', () => {
   };
 
   const validLlmConfig = {
-    provider: 'anthropic',
-    model: 'claude-3-7-sonnet',
+    provider: 'gemini' as const,
     prompt: {
       type: 'literal' as const,
       value: 'Review this PR diff',
     },
-    temperature: 0.2,
     maxTokens: 2048,
   };
 
@@ -705,8 +703,7 @@ describe('Workflow-Level Node Configuration Validation and Diagnostics', () => {
             type: 'LLM',
             position: { x: 0, y: 0 },
             config: {
-              provider: 'openai',
-              model: 'gpt-4o',
+              provider: 'gemini',
               prompt: { type: 'literal', value: sensitiveSecretText },
               apiKey: sensitiveSecretText, // Unexpected property
             },
@@ -940,13 +937,13 @@ describe('Workflow-Level Node Configuration Validation and Diagnostics', () => {
       expect(result.success).toBe(true);
     });
 
-    it('37. no live LLM provider or model availability checks occur during validation', () => {
+    it('37. rejects unsupported LLM providers and client-supplied model overrides statically', () => {
       const result = validateNodeConfig('LLM', {
         provider: 'custom-unsupported-future-provider',
         model: 'some-future-model-v999',
         prompt: { type: 'literal', value: 'Hello' },
       });
-      expect(result.success).toBe(true);
+      expect(result.success).toBe(false);
     });
 
     it('38. no live approval authorization or user session lookups occur during validation', () => {

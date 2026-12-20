@@ -48,6 +48,14 @@ enum OutboxStatus {
   FAILED
 }
 
+enum LlmInvocationStatus {
+  REQUEST_STARTED
+  RESPONSE_STORED
+  COMPLETED
+  OUTCOME_UNKNOWN
+  FAILED
+}
+
 model User {
   id                String            @id @default(uuid())
   email             String            @unique
@@ -160,6 +168,7 @@ model Execution {
   nodeExecutions    NodeExecution[]
   events            ExecutionEvent[]
   approvalRequests  ApprovalRequest[]
+  llmInvocations    LlmInvocation[]
 
   @@index([workspaceId, status])
   @@index([status, leaseExpiresAt])
@@ -183,6 +192,7 @@ model NodeExecution {
   updatedAt        DateTime            @updatedAt
   execution        Execution           @relation(fields: [executionId], references: [id], onDelete: Cascade)
   approvalRequests ApprovalRequest[]
+  llmInvocations   LlmInvocation[]
 
   @@unique([executionId, nodeId])
   @@index([executionId, status])
@@ -246,5 +256,31 @@ model OutboxEvent {
   @@index([status, nextRetryAt])
   @@index([status, leaseExpiresAt])
   @@index([aggregateType, aggregateId])
+}
+
+model LlmInvocation {
+  id                 String              @id @default(uuid())
+  executionId        String
+  nodeExecutionId    String
+  nodeId             String
+  nodeAttempt        Int
+  provider           String
+  model              String
+  requestFingerprint String
+  status             LlmInvocationStatus @default(REQUEST_STARTED)
+  providerResponseId String?
+  response           Json?
+  error              Json?
+  startedAt          DateTime            @default(now())
+  responseStoredAt   DateTime?
+  completedAt        DateTime?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  execution          Execution           @relation(fields: [executionId], references: [id], onDelete: Cascade)
+  nodeExecution      NodeExecution       @relation(fields: [nodeExecutionId], references: [id], onDelete: Cascade)
+
+  @@unique([executionId, nodeId])
+  @@index([executionId, status])
+  @@index([nodeExecutionId])
 }
 

@@ -858,6 +858,7 @@ describe('Phase 3D-A Async Execution Engine E2E (Live PostgreSQL 17 + Redis/Bull
       executionLeaseDurationMs: 30_000,
       executionHeartbeatIntervalMs: 10_000,
       executionSweepIntervalMs: 15_000,
+      llm: null,
     });
 
     try {

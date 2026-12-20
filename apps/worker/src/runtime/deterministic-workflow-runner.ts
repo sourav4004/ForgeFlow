@@ -1,9 +1,19 @@
+import { createHash } from 'node:crypto';
+import {
+  LLM_DEFAULT_MAX_TOKENS,
+  LlmInvocationResultSchema,
+  type LlmNodeConfig,
+  type LlmPromptBinding,
+} from '@flowforge/contracts';
 import {
   assertValidExecutionTransition,
   DEFAULT_EXECUTION_LEASE_DURATION_MS,
   ExecutionLifecycleRepository,
   ExecutionStatus,
   ExecutionTransitionConflictError,
+  LlmInvocationConflictError,
+  LlmInvocationRepository,
+  LlmInvocationStatus,
   NodeExecutionConflictError,
   NodeExecutionRepository,
   NodeExecutionStatus,
@@ -13,12 +23,19 @@ import {
   type Prisma,
   type PrismaClient,
 } from '@flowforge/database';
+import { DEFAULT_LLM_REQUEST_TIMEOUT_MS } from '../config/worker-config.js';
+import { LlmProviderError, type LlmProvider } from '../llm/llm-provider-types.js';
 import { ExecutionLeaseHeartbeat } from './execution-lease-heartbeat.js';
-import { planPhase3ALinearWorkflow } from './linear-graph-planner.js';
+import { planLinearWorkflow } from './linear-graph-planner.js';
 import { NodeExecutorRegistry } from './node-executors.js';
 import {
   ExecutionLeaseLostError,
+  InvalidNodeInputError,
   InvalidPublishedWorkflowError,
+  LlmOutcomeUnknownError,
+  LlmProviderNotConfiguredError,
+  LlmProviderRequestError,
+  MissingDataReferenceError,
   RuntimePersistenceError,
   toSanitizedExecutionFailureInput,
   WorkflowRuntimeError,
@@ -26,16 +43,21 @@ import {
 import {
   type ExecuteWorkflowResult,
   type LinearWorkflowExecutionPlan,
+  type ResolvedNodeInputs,
   type RunExecutionOptions,
   type RuntimeLogger,
   type SupportedRuntimeNodeType,
 } from './runtime-types.js';
+import { cloneAndBoundJsonValue, resolveValueReference } from './value-resolver.js';
 
 export interface DeterministicWorkflowRunnerDependencies {
   readonly prisma: PrismaClient;
   readonly workerId: string;
   readonly lifecycleRepo?: ExecutionLifecycleRepository;
   readonly nodeRepo?: NodeExecutionRepository;
+  readonly llmInvocationRepo?: LlmInvocationRepository;
+  readonly llmProvider?: LlmProvider | null;
+  readonly llmRequestTimeoutMs?: number;
   readonly executorRegistry?: NodeExecutorRegistry;
   readonly logger?: RuntimeLogger;
 }
@@ -61,6 +83,9 @@ export class DeterministicWorkflowRunner {
   private readonly workerId: string;
   private readonly lifecycleRepo: ExecutionLifecycleRepository;
   private readonly nodeRepo: NodeExecutionRepository;
+  private readonly llmInvocationRepo: LlmInvocationRepository;
+  private readonly llmProvider: LlmProvider | null;
+  private readonly llmRequestTimeoutMs: number;
   private readonly executorRegistry: NodeExecutorRegistry;
   private readonly logger: RuntimeLogger;
 
@@ -69,6 +94,9 @@ export class DeterministicWorkflowRunner {
     this.workerId = deps.workerId;
     this.lifecycleRepo = deps.lifecycleRepo ?? new ExecutionLifecycleRepository(deps.prisma);
     this.nodeRepo = deps.nodeRepo ?? new NodeExecutionRepository(deps.prisma);
+    this.llmInvocationRepo = deps.llmInvocationRepo ?? new LlmInvocationRepository(deps.prisma);
+    this.llmProvider = deps.llmProvider ?? null;
+    this.llmRequestTimeoutMs = deps.llmRequestTimeoutMs ?? DEFAULT_LLM_REQUEST_TIMEOUT_MS;
     this.executorRegistry = deps.executorRegistry ?? new NodeExecutorRegistry();
     this.logger = deps.logger ?? NOOP_LOGGER;
   }
@@ -137,7 +165,7 @@ export class DeterministicWorkflowRunner {
           workflowId: existingState.workflowId,
           workspaceId: existingState.workspaceId,
         });
-        preflightPlan = planPhase3ALinearWorkflow(preflightVersion.definition);
+        preflightPlan = planLinearWorkflow(preflightVersion.definition);
       }
     }
 
@@ -252,7 +280,7 @@ export class DeterministicWorkflowRunner {
     try {
       const plan =
         preflightPlan ??
-        planPhase3ALinearWorkflow(
+        planLinearWorkflow(
           (
             await this.loadPinnedWorkflowVersion({
               workflowVersionId: startedExecution.workflowVersionId,
@@ -282,30 +310,45 @@ export class DeterministicWorkflowRunner {
           continue;
         }
 
+        let activeNodeExecutionId: string;
         if (existingNode?.status === NodeExecutionStatus.RUNNING) {
-          const failedPrevious = await this.nodeRepo.failNodeAttempt(runtime, {
-            executionId: startedExecution.id,
-            expectedExecutionLeaseToken: activeLeaseToken,
-            nodeId: nodePlan.id,
-            expectedAttempt: existingNode.attempt,
-            error: {
-              code: 'WORKER_LEASE_EXPIRED',
-              message: 'Previous worker lease expired during node attempt.',
-              retryable: true,
-            },
-          });
-          recordedEvents.push(failedPrevious.event);
+          if (nodePlan.type === 'LLM') {
+            // Reclaiming an expired lease while an LLM node was RUNNING must NEVER automatically
+            // start a second attempt if an external request may already have been sent.
+            activeNodeAttemptNumber = existingNode.attempt;
+            activeNodeAttemptStarted = true;
+            activeNodeExecutionId = existingNode.id;
+          } else {
+            const failedPrevious = await this.nodeRepo.failNodeAttempt(runtime, {
+              executionId: startedExecution.id,
+              expectedExecutionLeaseToken: activeLeaseToken,
+              nodeId: nodePlan.id,
+              expectedAttempt: existingNode.attempt,
+              error: {
+                code: 'WORKER_LEASE_EXPIRED',
+                message: 'Previous worker lease expired during node attempt.',
+                retryable: true,
+              },
+            });
+            recordedEvents.push(failedPrevious.event);
 
-          const retried = await this.nodeRepo.beginNextNodeAttempt(runtime, {
-            executionId: startedExecution.id,
-            expectedExecutionLeaseToken: activeLeaseToken,
-            nodeId: nodePlan.id,
-            expectedFailedAttempt: existingNode.attempt,
-          });
-          activeNodeAttemptNumber = retried.nodeExecution.attempt;
-          activeNodeAttemptStarted = true;
-          recordedEvents.push(retried.event);
+            const retried = await this.nodeRepo.beginNextNodeAttempt(runtime, {
+              executionId: startedExecution.id,
+              expectedExecutionLeaseToken: activeLeaseToken,
+              nodeId: nodePlan.id,
+              expectedFailedAttempt: existingNode.attempt,
+            });
+            activeNodeAttemptNumber = retried.nodeExecution.attempt;
+            activeNodeAttemptStarted = true;
+            activeNodeExecutionId = retried.nodeExecution.id;
+            recordedEvents.push(retried.event);
+          }
         } else if (existingNode?.status === NodeExecutionStatus.FAILED) {
+          if (nodePlan.type === 'LLM') {
+            throw new LlmOutcomeUnknownError(
+              'LLM node already reached FAILED on an earlier attempt and will not be automatically retried. Start a new execution for an intentional model call.',
+            );
+          }
           const retried = await this.nodeRepo.beginNextNodeAttempt(runtime, {
             executionId: startedExecution.id,
             expectedExecutionLeaseToken: activeLeaseToken,
@@ -314,6 +357,7 @@ export class DeterministicWorkflowRunner {
           });
           activeNodeAttemptNumber = retried.nodeExecution.attempt;
           activeNodeAttemptStarted = true;
+          activeNodeExecutionId = retried.nodeExecution.id;
           recordedEvents.push(retried.event);
         } else {
           const startedNode = await this.nodeRepo.startNodeAttempt(runtime, {
@@ -323,29 +367,50 @@ export class DeterministicWorkflowRunner {
           });
           activeNodeAttemptNumber = startedNode.nodeExecution.attempt;
           activeNodeAttemptStarted = true;
+          activeNodeExecutionId = startedNode.nodeExecution.id;
           recordedEvents.push(startedNode.event);
         }
 
-        const executor = this.executorRegistry.getExecutor(
-          nodePlan.type as SupportedRuntimeNodeType,
-        );
-        const computedOutput = await executor.execute(
-          {
+        let computedOutput: Prisma.JsonValue;
+        if (nodePlan.type === 'LLM') {
+          const llmOutcome = await this.executeLlmNode({
+            runtime,
             executionId: startedExecution.id,
-            workspaceId: startedExecution.workspaceId,
-            workflowId: startedExecution.workflowId,
-            workflowVersionId: startedExecution.workflowVersionId,
-            workerId: this.workerId,
+            activeLeaseToken,
             nodeId: nodePlan.id,
-            executionInput: startedExecution.input,
-            ...(heartbeat ? { signal: heartbeat.signal } : {}),
-          },
-          nodePlan.config,
-          {
-            inputNodeId: plan.inputNode.id,
-            completedOutputs,
-          },
-        );
+            nodeExecutionId: activeNodeExecutionId,
+            nodeAttempt: activeNodeAttemptNumber,
+            config: nodePlan.config as LlmNodeConfig,
+            resolvedInputs: {
+              inputNodeId: plan.inputNode.id,
+              completedOutputs,
+            },
+            heartbeat,
+          });
+          computedOutput = llmOutcome.output;
+          recordedEvents.push(...llmOutcome.events);
+        } else {
+          const executor = this.executorRegistry.getExecutor(
+            nodePlan.type as SupportedRuntimeNodeType,
+          );
+          computedOutput = await executor.execute(
+            {
+              executionId: startedExecution.id,
+              workspaceId: startedExecution.workspaceId,
+              workflowId: startedExecution.workflowId,
+              workflowVersionId: startedExecution.workflowVersionId,
+              workerId: this.workerId,
+              nodeId: nodePlan.id,
+              executionInput: startedExecution.input,
+              ...(heartbeat ? { signal: heartbeat.signal } : {}),
+            },
+            nodePlan.config,
+            {
+              inputNodeId: plan.inputNode.id,
+              completedOutputs,
+            },
+          );
+        }
 
         heartbeat?.assertLeaseHeld();
 
@@ -390,8 +455,8 @@ export class DeterministicWorkflowRunner {
         outcome: 'completed',
         execution: completedExec.execution,
         workflowVersionId: startedExecution.workflowVersionId,
-        executedNodeIds: [plan.inputNode.id, plan.transformNode.id, plan.outputNode.id],
-        nodeCheckpoints: [checkpoints[0]!, checkpoints[1]!, checkpoints[2]!],
+        executedNodeIds: plan.orderedNodes.map((n) => n.id),
+        nodeCheckpoints: checkpoints,
         output: completedExec.execution.output ?? finalOutput,
         events: recordedEvents,
       };
@@ -415,6 +480,220 @@ export class DeterministicWorkflowRunner {
     } finally {
       await heartbeat?.stop();
     }
+  }
+
+  private async executeLlmNode(params: {
+    readonly runtime: { readonly workerId: string };
+    readonly executionId: string;
+    readonly activeLeaseToken: string;
+    readonly nodeId: string;
+    readonly nodeExecutionId: string;
+    readonly nodeAttempt: number;
+    readonly config: LlmNodeConfig;
+    readonly resolvedInputs: ResolvedNodeInputs;
+    readonly heartbeat: ExecutionLeaseHeartbeat | null;
+  }): Promise<{
+    readonly output: Prisma.JsonValue;
+    readonly events: readonly Awaited<
+      ReturnType<LlmInvocationRepository['beginInvocation']>
+    >['event'][];
+  }> {
+    const events: Awaited<ReturnType<LlmInvocationRepository['beginInvocation']>>['event'][] = [];
+    const existingInvocation = await this.llmInvocationRepo.getInvocationForNode(
+      params.executionId,
+      params.nodeId,
+    );
+
+    if (existingInvocation !== null) {
+      if (
+        existingInvocation.status === LlmInvocationStatus.RESPONSE_STORED &&
+        existingInvocation.response !== null
+      ) {
+        const parsedStored = LlmInvocationResultSchema.safeParse(existingInvocation.response);
+        if (!parsedStored.success) {
+          throw new LlmOutcomeUnknownError(
+            'Stored LLM invocation response failed schema validation; automatic replay is disabled.',
+          );
+        }
+        const completed = await this.llmInvocationRepo.completeInvocation(params.runtime, {
+          executionId: params.executionId,
+          expectedExecutionLeaseToken: params.activeLeaseToken,
+          nodeId: params.nodeId,
+        });
+        events.push(completed.event);
+        return {
+          output: cloneAndBoundJsonValue(parsedStored.data, `node '${params.nodeId}' output`),
+          events,
+        };
+      }
+
+      if (
+        existingInvocation.status === LlmInvocationStatus.COMPLETED &&
+        existingInvocation.response !== null
+      ) {
+        return {
+          output: cloneAndBoundJsonValue(
+            existingInvocation.response,
+            `node '${params.nodeId}' output`,
+          ),
+          events,
+        };
+      }
+
+      if (existingInvocation.status === LlmInvocationStatus.REQUEST_STARTED) {
+        const unknownErr = new LlmOutcomeUnknownError(
+          'Previous worker lost its lease or crashed after LLM invocation started. Provider completion cannot be determined, so the request was NOT automatically repeated. Start a new execution for an intentional model call.',
+        );
+        await this.llmInvocationRepo.markInvocationOutcomeUnknown(params.runtime, {
+          executionId: params.executionId,
+          expectedExecutionLeaseToken: params.activeLeaseToken,
+          nodeId: params.nodeId,
+          error: toSanitizedExecutionFailureInput(unknownErr),
+        });
+        throw unknownErr;
+      }
+
+      if (existingInvocation.status === LlmInvocationStatus.OUTCOME_UNKNOWN) {
+        throw new LlmOutcomeUnknownError(
+          'LLM provider outcome for this execution is unknown; automatic replay is disabled to prevent duplicate charges.',
+        );
+      }
+
+      throw new LlmProviderRequestError(
+        'LLM invocation already failed for this execution and will not be automatically retried.',
+      );
+    }
+
+    if (!this.llmProvider || this.llmProvider.provider !== params.config.provider) {
+      throw new LlmProviderNotConfiguredError(
+        `LLM provider '${params.config.provider}' is not configured on this worker. Set GEMINI_API_KEY and GEMINI_MODEL in the worker environment.`,
+      );
+    }
+
+    const promptText = resolveLlmPromptText(params.config.prompt, params.resolvedInputs);
+    const maxOutputTokens = params.config.maxTokens ?? LLM_DEFAULT_MAX_TOKENS;
+    const requestFingerprint = computeLlmRequestFingerprint({
+      provider: params.config.provider,
+      model: this.llmProvider.model,
+      systemInstruction: params.config.systemInstruction,
+      prompt: promptText,
+      maxOutputTokens,
+    });
+
+    const begun = await this.llmInvocationRepo.beginInvocation(params.runtime, {
+      executionId: params.executionId,
+      expectedExecutionLeaseToken: params.activeLeaseToken,
+      nodeExecutionId: params.nodeExecutionId,
+      nodeId: params.nodeId,
+      nodeAttempt: params.nodeAttempt,
+      provider: params.config.provider,
+      model: this.llmProvider.model,
+      requestFingerprint,
+    });
+    events.push(begun.event);
+
+    let providerResponse;
+    try {
+      providerResponse = await this.llmProvider.generateText({
+        model: this.llmProvider.model,
+        prompt: promptText,
+        ...(params.config.systemInstruction !== undefined
+          ? { systemInstruction: params.config.systemInstruction }
+          : {}),
+        maxOutputTokens,
+        timeoutMs: this.llmRequestTimeoutMs,
+        ...(params.heartbeat ? { signal: params.heartbeat.signal } : {}),
+      });
+    } catch (providerError) {
+      if (params.heartbeat?.isLeaseLost() || isLeaseConflictOrLost(providerError)) {
+        throw (
+          params.heartbeat?.getLeaseLostError() ??
+          new ExecutionLeaseLostError('Execution lease lost during external LLM request.', {
+            cause: providerError,
+          })
+        );
+      }
+
+      if (providerError instanceof LlmProviderError) {
+        if (providerError.classification === 'confirmed_failure') {
+          const failureError = new LlmProviderRequestError(providerError.message, {
+            providerCode: providerError.code,
+            ...(providerError.httpStatus !== undefined
+              ? { httpStatus: providerError.httpStatus }
+              : {}),
+            cause: providerError,
+          });
+          await this.llmInvocationRepo.markInvocationFailed(params.runtime, {
+            executionId: params.executionId,
+            expectedExecutionLeaseToken: params.activeLeaseToken,
+            nodeId: params.nodeId,
+            error: toSanitizedExecutionFailureInput(failureError),
+          });
+          throw failureError;
+        }
+
+        const ambiguousError = new LlmOutcomeUnknownError(providerError.message, {
+          providerCode: providerError.code,
+          cause: providerError,
+        });
+        await this.llmInvocationRepo.markInvocationOutcomeUnknown(params.runtime, {
+          executionId: params.executionId,
+          expectedExecutionLeaseToken: params.activeLeaseToken,
+          nodeId: params.nodeId,
+          error: toSanitizedExecutionFailureInput(ambiguousError),
+        });
+        throw ambiguousError;
+      }
+
+      const unexpectedAmbiguous = new LlmOutcomeUnknownError(
+        'Unexpected error during external LLM request; provider completion could not be determined.',
+        { cause: providerError },
+      );
+      await this.llmInvocationRepo.markInvocationOutcomeUnknown(params.runtime, {
+        executionId: params.executionId,
+        expectedExecutionLeaseToken: params.activeLeaseToken,
+        nodeId: params.nodeId,
+        error: toSanitizedExecutionFailureInput(unexpectedAmbiguous),
+      });
+      throw unexpectedAmbiguous;
+    }
+
+    params.heartbeat?.assertLeaseHeld();
+
+    const parsedResponse = LlmInvocationResultSchema.safeParse(providerResponse);
+    if (!parsedResponse.success) {
+      const invalidErr = new LlmOutcomeUnknownError(
+        'LLM provider returned a response that failed result schema validation; invocation recorded as OUTCOME_UNKNOWN.',
+      );
+      await this.llmInvocationRepo.markInvocationOutcomeUnknown(params.runtime, {
+        executionId: params.executionId,
+        expectedExecutionLeaseToken: params.activeLeaseToken,
+        nodeId: params.nodeId,
+        error: toSanitizedExecutionFailureInput(invalidErr),
+      });
+      throw invalidErr;
+    }
+
+    const stored = await this.llmInvocationRepo.recordInvocationResponse(params.runtime, {
+      executionId: params.executionId,
+      expectedExecutionLeaseToken: params.activeLeaseToken,
+      nodeId: params.nodeId,
+      providerResponseId: parsedResponse.data.interactionId ?? null,
+      response: parsedResponse.data,
+    });
+    events.push(stored.event);
+
+    const completed = await this.llmInvocationRepo.completeInvocation(params.runtime, {
+      executionId: params.executionId,
+      expectedExecutionLeaseToken: params.activeLeaseToken,
+      nodeId: params.nodeId,
+    });
+    events.push(completed.event);
+
+    return {
+      output: cloneAndBoundJsonValue(parsedResponse.data, `node '${params.nodeId}' output`),
+      events,
+    };
   }
 
   private async loadExistingNodeCheckpoints(
@@ -572,7 +851,8 @@ function isLeaseConflictOrLost(error: unknown): boolean {
   return (
     error instanceof ExecutionLeaseLostError ||
     (error instanceof ExecutionTransitionConflictError && error.reason === 'LEASE_CONFLICT') ||
-    (error instanceof NodeExecutionConflictError && error.reason === 'LEASE_CONFLICT')
+    (error instanceof NodeExecutionConflictError && error.reason === 'LEASE_CONFLICT') ||
+    (error instanceof LlmInvocationConflictError && error.reason === 'LEASE_CONFLICT')
   );
 }
 
@@ -582,9 +862,13 @@ function normalizePrimaryError(error: unknown): WorkflowRuntimeError {
   }
   if (
     (error instanceof ExecutionTransitionConflictError && error.reason === 'LEASE_CONFLICT') ||
-    (error instanceof NodeExecutionConflictError && error.reason === 'LEASE_CONFLICT')
+    (error instanceof NodeExecutionConflictError && error.reason === 'LEASE_CONFLICT') ||
+    (error instanceof LlmInvocationConflictError && error.reason === 'LEASE_CONFLICT')
   ) {
     return new ExecutionLeaseLostError(error.message, { cause: error });
+  }
+  if (error instanceof LlmInvocationConflictError) {
+    return new RuntimePersistenceError('NODE_STATE_CONFLICT', error.message, { cause: error });
   }
   if (error instanceof NodeExecutionConflictError) {
     return new RuntimePersistenceError('NODE_STATE_CONFLICT', error.message, { cause: error });
@@ -595,6 +879,77 @@ function normalizePrimaryError(error: unknown): WorkflowRuntimeError {
     });
   }
   return toRuntimePersistenceError(error, 'RUNTIME_PERSISTENCE_FAILED');
+}
+
+/**
+ * Resolves an LLM prompt binding strictly from literal text or upstream runtime values.
+ * Never evaluates JavaScript or promotes upstream values into `systemInstruction`.
+ */
+export function resolveLlmPromptText(
+  binding: LlmPromptBinding,
+  resolvedInputs: ResolvedNodeInputs,
+): string {
+  if (binding.type === 'literal') {
+    if (binding.value.trim().length === 0) {
+      throw new InvalidNodeInputError('LLM prompt literal must not be empty or whitespace-only.');
+    }
+    return binding.value;
+  }
+
+  const traversal = resolveValueReference(binding.reference, resolvedInputs);
+  if (!traversal.found || traversal.value === undefined) {
+    const label =
+      binding.reference.source === 'input'
+        ? `input.${binding.reference.field}`
+        : `node_output.${binding.reference.nodeId}`;
+    throw new MissingDataReferenceError(`Missing required LLM prompt reference '${label}'.`);
+  }
+
+  if (traversal.value === null) {
+    throw new InvalidNodeInputError('LLM prompt reference resolved to null.');
+  }
+
+  let text: string;
+  if (typeof traversal.value === 'string') {
+    text = traversal.value;
+  } else if (typeof traversal.value === 'number' && Number.isFinite(traversal.value)) {
+    text = String(traversal.value);
+  } else if (typeof traversal.value === 'boolean') {
+    text = String(traversal.value);
+  } else {
+    text = JSON.stringify(cloneAndBoundJsonValue(traversal.value, 'LLM prompt reference'));
+  }
+
+  if (text.trim().length === 0) {
+    throw new InvalidNodeInputError('Resolved LLM prompt must not be empty or whitespace-only.');
+  }
+
+  return text;
+}
+
+/**
+ * Produces a deterministic SHA-256 fingerprint for an LLM request without storing raw prompt text.
+ */
+export function computeLlmRequestFingerprint(input: {
+  readonly provider: string;
+  readonly model: string;
+  readonly systemInstruction?: string | undefined;
+  readonly prompt: string;
+  readonly maxOutputTokens: number;
+}): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        'llm_req_v1',
+        input.provider,
+        input.model,
+        input.systemInstruction ?? null,
+        input.prompt,
+        input.maxOutputTokens,
+      ]),
+      'utf8',
+    )
+    .digest('hex');
 }
 
 function toRuntimePersistenceError(

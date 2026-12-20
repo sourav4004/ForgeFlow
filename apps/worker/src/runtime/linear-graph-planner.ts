@@ -8,12 +8,22 @@ import {
 } from './runtime-errors.js';
 import { type LinearWorkflowExecutionPlan, type LinearWorkflowNodePlan } from './runtime-types.js';
 
+const SUPPORTED_NODE_TYPES = new Set(['INPUT', 'TRANSFORM', 'LLM', 'OUTPUT']);
+
+const SUPPORTED_LINEAR_SHAPES: readonly (readonly string[])[] = [
+  ['INPUT', 'TRANSFORM', 'OUTPUT'],
+  ['INPUT', 'LLM', 'OUTPUT'],
+  ['INPUT', 'TRANSFORM', 'LLM', 'OUTPUT'],
+];
+
 /**
  * Validates an immutable published WorkflowVersion.definition using `@flowforge/contracts`
- * and `@flowforge/workflow-core`, then enforces Phase 3A's strictly linear graph shape:
- * `INPUT -> TRANSFORM -> OUTPUT` (3 nodes, 2 unconditional edges).
+ * and `@flowforge/workflow-core`, then enforces the supported strictly linear unconditional shapes:
+ * - `INPUT -> TRANSFORM -> OUTPUT`
+ * - `INPUT -> LLM -> OUTPUT`
+ * - `INPUT -> TRANSFORM -> LLM -> OUTPUT`
  */
-export function planPhase3ALinearWorkflow(definition: unknown): LinearWorkflowExecutionPlan {
+export function planLinearWorkflow(definition: unknown): LinearWorkflowExecutionPlan {
   const parsedGraph = WorkflowGraphSchema.safeParse(definition);
   if (!parsedGraph.success) {
     throw new InvalidPublishedWorkflowError(
@@ -45,99 +55,116 @@ export function planPhase3ALinearWorkflow(definition: unknown): LinearWorkflowEx
     );
   }
 
-  if (
-    graph.nodes.length !== 3 ||
-    graph.edges.length !== 2 ||
-    readiness.topologicalNodeIds.length !== 3
-  ) {
-    throw new UnsupportedWorkflowShapeError(
-      `Phase 3A runtime supports strictly 3 nodes and 2 edges (INPUT -> TRANSFORM -> OUTPUT); received ${graph.nodes.length} nodes and ${graph.edges.length} edges.`,
-    );
-  }
-
   const nodesById = new Map(graph.nodes.map((node) => [node.id, node] as const));
-  const [firstId, secondId, thirdId] = readiness.topologicalNodeIds;
-  const rawFirst = firstId ? nodesById.get(firstId) : undefined;
-  const rawSecond = secondId ? nodesById.get(secondId) : undefined;
-  const rawThird = thirdId ? nodesById.get(thirdId) : undefined;
+  const orderedRawNodes = readiness.topologicalNodeIds.map((id) => nodesById.get(id));
 
-  if (!rawFirst || !rawSecond || !rawThird) {
+  if (
+    orderedRawNodes.length !== graph.nodes.length ||
+    orderedRawNodes.some((node) => node === undefined)
+  ) {
     throw new InvalidPublishedWorkflowError(
       'Topological execution order does not match published workflow nodes.',
     );
   }
 
-  const supportedSet = new Set(['INPUT', 'TRANSFORM', 'OUTPUT']);
-  for (const node of [rawFirst, rawSecond, rawThird]) {
-    if (!supportedSet.has(node.type)) {
+  const validRawNodes = orderedRawNodes.filter((n): n is NonNullable<typeof n> => n !== undefined);
+
+  for (const node of validRawNodes) {
+    if (!SUPPORTED_NODE_TYPES.has(node.type)) {
       throw new UnsupportedNodeOperationError(
-        `Node '${node.id}' uses unsupported Phase 3A node type '${node.type}'. Only INPUT, TRANSFORM, and OUTPUT are supported.`,
+        `Node '${node.id}' uses unsupported runtime node type '${node.type}'. Only INPUT, TRANSFORM, LLM, and OUTPUT are supported.`,
       );
     }
   }
 
-  if (rawFirst.type !== 'INPUT' || rawSecond.type !== 'TRANSFORM' || rawThird.type !== 'OUTPUT') {
-    throw new UnsupportedWorkflowShapeError(
-      `Phase 3A requires exact topological order INPUT -> TRANSFORM -> OUTPUT; received ${rawFirst.type} -> ${rawSecond.type} -> ${rawThird.type}.`,
-    );
-  }
-
-  const hasInputToTransform = graph.edges.some(
-    (edge) =>
-      edge.source === rawFirst.id &&
-      edge.target === rawSecond.id &&
-      edge.conditionOutcome === undefined,
-  );
-  const hasTransformToOutput = graph.edges.some(
-    (edge) =>
-      edge.source === rawSecond.id &&
-      edge.target === rawThird.id &&
-      edge.conditionOutcome === undefined,
+  const observedShape = validRawNodes.map((n) => n.type);
+  const matchesSupportedShape = SUPPORTED_LINEAR_SHAPES.some(
+    (shape) =>
+      shape.length === observedShape.length && shape.every((t, i) => observedShape[i] === t),
   );
 
-  if (!hasInputToTransform || !hasTransformToOutput) {
+  if (!matchesSupportedShape) {
     throw new UnsupportedWorkflowShapeError(
-      'Phase 3A requires a single unconditional linear chain INPUT -> TRANSFORM -> OUTPUT.',
+      `Runtime supports strictly linear chains (INPUT -> TRANSFORM -> OUTPUT, INPUT -> LLM -> OUTPUT, or INPUT -> TRANSFORM -> LLM -> OUTPUT); received ${observedShape.join(' -> ') || 'empty graph'}.`,
     );
   }
 
-  const parsedFirst = ConfiguredWorkflowNodeSchema.safeParse(rawFirst);
-  const parsedSecond = ConfiguredWorkflowNodeSchema.safeParse(rawSecond);
-  const parsedThird = ConfiguredWorkflowNodeSchema.safeParse(rawThird);
-
-  if (
-    !parsedFirst.success ||
-    parsedFirst.data.type !== 'INPUT' ||
-    !parsedSecond.success ||
-    parsedSecond.data.type !== 'TRANSFORM' ||
-    !parsedThird.success ||
-    parsedThird.data.type !== 'OUTPUT'
-  ) {
-    throw new InvalidPublishedWorkflowError(
-      'Published workflow node configurations failed strict Phase 2A schema parsing.',
+  if (graph.edges.length !== validRawNodes.length - 1) {
+    throw new UnsupportedWorkflowShapeError(
+      `Linear workflow with ${validRawNodes.length} nodes requires exactly ${validRawNodes.length - 1} unconditional edges; received ${graph.edges.length}.`,
     );
   }
 
-  const inputNode: LinearWorkflowNodePlan<'INPUT', typeof parsedFirst.data.config> = {
-    id: parsedFirst.data.id,
-    type: 'INPUT',
-    config: parsedFirst.data.config,
-  };
-  const transformNode: LinearWorkflowNodePlan<'TRANSFORM', typeof parsedSecond.data.config> = {
-    id: parsedSecond.data.id,
-    type: 'TRANSFORM',
-    config: parsedSecond.data.config,
-  };
-  const outputNode: LinearWorkflowNodePlan<'OUTPUT', typeof parsedThird.data.config> = {
-    id: parsedThird.data.id,
-    type: 'OUTPUT',
-    config: parsedThird.data.config,
-  };
+  for (let i = 0; i < validRawNodes.length - 1; i += 1) {
+    const sourceNode = validRawNodes[i];
+    const targetNode = validRawNodes[i + 1];
+    if (!sourceNode || !targetNode) {
+      throw new InvalidPublishedWorkflowError('Malformed linear node sequence.');
+    }
+
+    const hasEdge = graph.edges.some(
+      (edge) =>
+        edge.source === sourceNode.id &&
+        edge.target === targetNode.id &&
+        edge.conditionOutcome === undefined,
+    );
+    if (!hasEdge) {
+      throw new UnsupportedWorkflowShapeError(
+        `Linear workflow requires a single unconditional edge from '${sourceNode.id}' to '${targetNode.id}'.`,
+      );
+    }
+  }
+
+  let inputNode: LinearWorkflowExecutionPlan['inputNode'] | undefined;
+  let transformNode: LinearWorkflowExecutionPlan['transformNode'];
+  let llmNode: LinearWorkflowExecutionPlan['llmNode'];
+  let outputNode: LinearWorkflowExecutionPlan['outputNode'] | undefined;
+  const orderedNodes: LinearWorkflowNodePlan[] = [];
+
+  for (const rawNode of validRawNodes) {
+    const parsedNode = ConfiguredWorkflowNodeSchema.safeParse(rawNode);
+    if (!parsedNode.success) {
+      throw new InvalidPublishedWorkflowError(
+        `Published node '${rawNode.id}' configuration failed strict schema parsing.`,
+      );
+    }
+
+    const data = parsedNode.data;
+    if (data.type === 'INPUT') {
+      inputNode = { id: data.id, type: 'INPUT', config: data.config };
+      orderedNodes.push(inputNode);
+    } else if (data.type === 'TRANSFORM') {
+      transformNode = { id: data.id, type: 'TRANSFORM', config: data.config };
+      orderedNodes.push(transformNode);
+    } else if (data.type === 'LLM') {
+      llmNode = { id: data.id, type: 'LLM', config: data.config };
+      orderedNodes.push(llmNode);
+    } else if (data.type === 'OUTPUT') {
+      outputNode = { id: data.id, type: 'OUTPUT', config: data.config };
+      orderedNodes.push(outputNode);
+    } else {
+      throw new UnsupportedNodeOperationError(
+        `Node '${data.id}' uses unsupported runtime node type '${data.type}'.`,
+      );
+    }
+  }
+
+  if (!inputNode || !outputNode) {
+    throw new UnsupportedWorkflowShapeError(
+      'Linear workflow must start with INPUT and end with OUTPUT.',
+    );
+  }
 
   return {
     inputNode,
-    transformNode,
+    ...(transformNode ? { transformNode } : {}),
+    ...(llmNode ? { llmNode } : {}),
     outputNode,
-    orderedNodes: [inputNode, transformNode, outputNode],
+    orderedNodes,
   };
 }
+
+/**
+ * Backward-compatible alias for existing Phase 3A callers and tests.
+ */
+export const planPhase3ALinearWorkflow = planLinearWorkflow;

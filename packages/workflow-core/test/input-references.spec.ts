@@ -479,8 +479,7 @@ describe('validateWorkflowInputReferences', () => {
 
     it('16. literal prompt text is ignored', () => {
       const llmConfig: LlmNodeConfig = {
-        provider: 'openai',
-        model: 'gpt-4o',
+        provider: 'gemini',
         prompt: {
           type: 'literal',
           value: 'Hello {{input.missingField}}, please ignore this syntax',
@@ -640,8 +639,7 @@ describe('validateWorkflowInputReferences', () => {
         fields: [{ name: 'promptInput', type: 'string', required: true }],
       };
       const llmConfig: LlmNodeConfig = {
-        provider: 'anthropic',
-        model: 'claude-3-7-sonnet',
+        provider: 'gemini',
         prompt: {
           type: 'reference',
           reference: { source: 'input', field: 'promptInput', path: [] },
@@ -1211,8 +1209,7 @@ describe('validateWorkflowInputReferences', () => {
 
     it('40. missing referenced field in LLM yields prompt.reference.field path', () => {
       const llmConfig: LlmNodeConfig = {
-        provider: 'openai',
-        model: 'gpt-4o',
+        provider: 'gemini',
         prompt: {
           type: 'reference',
           reference: { source: 'input', field: 'missing_prompt_field', path: [] },

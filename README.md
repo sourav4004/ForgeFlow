@@ -2,7 +2,7 @@
 
 Multi-tenant workflow automation platform built in TypeScript, combining strict Zod graph contracts, static DAG publish-readiness verification, transactional PostgreSQL 17 persistence, and a deterministic worker runtime.
 
-## What Works Today (Phase 3A + 3B-A + 3B-B + 3C + 3D-A)
+## What Works Today (Phase 3A + 3B-A + 3B-B + 3C + 3D-A + 3D-B)
 
 - **Functional Web Console & Visual Editor (`@flowforge/web`, Phase 3C + 3D-A)**: Next.js 16 + React 19 application on port `3000` integrated with `@flowforge/api`, `@flowforge/contracts`, and `@flowforge/workflow-core`:
   - **Authentication & Sessions**: Registration (`/register`), login (`/login`), and sign-out backed by short-lived in-memory access JWTs + `HttpOnly` refresh cookies (`credentials: 'include'`), single-flight concurrent `/auth/refresh` deduplication on page reload/`401` retry, protected `/app/*` routes, and safe internal redirect normalization.
@@ -21,7 +21,8 @@ Multi-tenant workflow automation platform built in TypeScript, combining strict 
   - `ExecutionOutboxRelay` polls due `EXECUTION_REQUESTED` outbox rows (`FOR UPDATE SKIP LOCKED`), submits minimal reference payloads (`{ schemaVersion, outboxEventId, executionId }`) with deterministic BullMQ `jobId`s before marking `PROCESSED`, and schedules bounded retries if Redis submission fails.
   - `ExecutionQueueWorker` consumes BullMQ jobs, validates job payloads (`UnrecoverableError` on malformed/deterministic/`EXECUTION_LEASE_LOST` failures), and invokes `DeterministicWorkflowRunner` with continuous `ExecutionLeaseHeartbeat` renewal (`EXECUTION_HEARTBEAT_INTERVAL_MS` < `EXECUTION_LEASE_DURATION_MS`) and mandatory DB-clock execution lease fencing (`leaseOwner`, `leaseToken`, `leaseExpiresAt > NOW()`) on every node checkpoint write, event append, and terminal transition — reloading authoritative `WorkflowVersion.definition` directly from PostgreSQL and skipping duplicate deliveries safely.
   - Periodic expired-lease sweep reclaims crashed `RUNNING` executions (`EXECUTION_LEASE_RECLAIMED`) and resumes from persisted `COMPLETED` node checkpoints while retrying failed/in-progress node attempts and fencing stale workers.
-- **Deferred to Phase 3D-B+ & Phase 4**: General DAG branching/parallelism (`CONDITION`), join synchronization, automatic node retry policies, LLM/MCP tool node execution, approval HTTP endpoints and `WAITING_FOR_APPROVAL` pause-resume, workspace member invitations, Redis Pub/Sub SSE streaming (current UI uses bounded polling), Redis-backed API rate limiting, and full React Flow (`@xyflow/react`) 7-node visual canvas + approval decision UI.
+- **LLM Integration (Phase 3D-B, Gemini via `@google/genai@3.11.1`)**: Worker-only Interactions API adapter (`store: false`, `stream: false`, `automatic_continuation: false`, `retries: { strategy: 'none' }`, `maxRetries: 0`, bounded timeout + `AbortSignal`), strict Gemini-only `LlmNodeConfigSchema` (model ID and API key strictly excluded from workflow configs and API responses), additive `LlmInvocation` ledger (`20261219120000_add_llm_invocation_ledger`) enforcing `@@unique([executionId, nodeId])` and lease-fenced `REQUEST_STARTED -> RESPONSE_STORED -> COMPLETED | OUTCOME_UNKNOWN | FAILED` transitions so ambiguous timeouts/crashes never silently auto-repeat billable calls, linear shapes `INPUT -> LLM -> OUTPUT` and `INPUT -> TRANSFORM -> LLM -> OUTPUT`, and visual editor / safe plain-text response & token usage views.
+- **Deferred to Phase 3D-C+ & Phase 4**: General DAG branching/parallelism (`CONDITION`), join synchronization, automatic node retry policies, MCP tool execution, approval HTTP endpoints and `WAITING_FOR_APPROVAL` pause-resume, workspace member invitations, Redis Pub/Sub SSE streaming (current UI uses bounded polling), Redis-backed API rate limiting, and full React Flow (`@xyflow/react`) 7-node visual canvas + approval decision UI.
 
 ## Architecture Overview
 
@@ -226,6 +227,24 @@ pnpm --filter @flowforge/database test:integration
 pnpm --filter @flowforge/worker test:integration
 pnpm --filter @flowforge/api test:integration
 ```
+
+### Worker-Only Gemini LLM Setup & Opt-In Live E2E (Phase 3D-B)
+
+Obtain a Gemini API key from Google AI Studio (`https://aistudio.google.com/apikey`) and configure it **only in the worker environment** (never in `apps/web`, `apps/api`, PostgreSQL, workflow definitions, or Git). Deterministic workflows run without these variables; to enable `LLM` nodes, set **both** `GEMINI_API_KEY` and `GEMINI_MODEL` (plus optional `LLM_REQUEST_TIMEOUT_MS`, default `30000`, bounds `1000..300000`).
+
+```powershell
+$env:FLOWFORGE_LIVE_LLM="1"
+$env:GEMINI_API_KEY="<your-local-gemini-api-key>"
+$env:GEMINI_MODEL="<supported-gemini-model>"
+$env:FLOWFORGE_TEST_DATABASE_URL="postgresql://postgres:flowforge_disposable_local_dev_only@127.0.0.1:5432/flowforge_test?schema=public"
+$env:FLOWFORGE_TEST_REDIS_URL="redis://127.0.0.1:6379/1"
+pnpm run build
+pnpm --filter @flowforge/worker test:live-llm
+```
+
+- **Token Usage & Privacy**: Only `output_text`, interaction ID, status, and returned `usage` token counts (`total_input_tokens`, `total_output_tokens`, `total_tokens`) are persisted — never thought traces, API keys, or duplicated raw prompts. Unavailable usage fields are omitted rather than fabricated.
+- **Ambiguous Outcome & Cost Safety**: `LlmInvocation` records `REQUEST_STARTED` before sending the HTTP request. If a worker crashes after persisting `RESPONSE_STORED`, recovery reuses the stored result without calling Gemini again. If a crash, timeout (`408`/`504`/local), disconnect, or abort leaves the invocation in `REQUEST_STARTED` (including a conservative false-unknown window between DB write and HTTP transmission), automatic replay is disabled and the execution fails with `LLM_OUTCOME_UNKNOWN`. A local `AbortSignal` does not guarantee Google stopped server-side processing. Start a new execution to make an intentional fresh model call.
+- **Limitations**: Single-request stateless text generation only (no streaming, tool/function calling, grounding, code execution, MCP tools, or multi-turn agent loops).
 
 For full per-suite methodology and CI pipeline steps, see [ARCHITECTURE.md](./ARCHITECTURE.md) and [`.github/workflows/ci.yml`](./.github/workflows/ci.yml).
 

@@ -1,4 +1,5 @@
 import {
+  LLM_DEFAULT_MAX_TOKENS,
   WorkflowGraphSchema,
   type ContractJsonValue,
   type WorkflowGraph,
@@ -116,6 +117,59 @@ export function buildStarterLinearWorkflowGraph(): WorkflowGraph {
     edges: [
       { id: 'edge-1', source: 'input-1', target: 'transform-1' },
       { id: 'edge-2', source: 'transform-1', target: 'output-1' },
+    ],
+  };
+}
+
+/**
+ * Produces a valid starter Gemini LLM workflow (`INPUT -> LLM -> OUTPUT`).
+ * Model selection and API key remain strictly in the worker server-side environment.
+ */
+export function buildStarterLlmWorkflowGraph(): WorkflowGraph {
+  return {
+    nodes: [
+      {
+        id: 'input-1',
+        type: 'INPUT',
+        position: { x: 48, y: 150 },
+        config: {
+          fields: [{ name: 'prompt', type: 'string', required: true }],
+        },
+      },
+      {
+        id: 'llm-1',
+        type: 'LLM',
+        position: { x: 360, y: 150 },
+        config: {
+          provider: 'gemini',
+          prompt: {
+            type: 'reference',
+            reference: { source: 'input', field: 'prompt', path: [] },
+          },
+          maxTokens: LLM_DEFAULT_MAX_TOKENS,
+        },
+      },
+      {
+        id: 'output-1',
+        type: 'OUTPUT',
+        position: { x: 680, y: 150 },
+        config: {
+          payloadMapping: {
+            answer: {
+              type: 'reference',
+              reference: { source: 'node_output', nodeId: 'llm-1', path: ['text'] },
+            },
+            llm: {
+              type: 'reference',
+              reference: { source: 'node_output', nodeId: 'llm-1', path: [] },
+            },
+          },
+        },
+      },
+    ],
+    edges: [
+      { id: 'edge-1', source: 'input-1', target: 'llm-1' },
+      { id: 'edge-2', source: 'llm-1', target: 'output-1' },
     ],
   };
 }

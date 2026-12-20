@@ -34,11 +34,21 @@ import { validatePublishedNodeId } from './node-execution-validation.js';
 
 export const EXECUTION_EVENT_PAYLOAD_VERSION = 1 as const;
 
+export const LLM_INVOCATION_EVENT_TYPES = [
+  'LLM_INVOCATION_STARTED',
+  'LLM_INVOCATION_RESPONSE_STORED',
+  'LLM_INVOCATION_COMPLETED',
+  'LLM_INVOCATION_OUTCOME_UNKNOWN',
+  'LLM_INVOCATION_FAILED',
+] as const;
+export type LlmInvocationEventType = (typeof LLM_INVOCATION_EVENT_TYPES)[number];
+
 export type AnyExecutionEventType =
   | ExecutionLifecycleEventType
   | typeof EXECUTION_LEASE_RECLAIMED_EVENT_TYPE
   | NodeExecutionEventType
-  | ApprovalEventType;
+  | ApprovalEventType
+  | LlmInvocationEventType;
 
 const EXECUTION_EVENT_SELECT = {
   id: true,
@@ -169,6 +179,41 @@ export function buildApprovalEventPayload(
       ? { hasDecisionPayload: input.hasDecisionPayload }
       : {}),
     ...(input.reasonSummary !== undefined ? { reasonSummary: input.reasonSummary } : {}),
+  } as unknown as Prisma.InputJsonObject;
+}
+
+export interface BuildLlmInvocationEventPayloadInput {
+  readonly invocationId: string;
+  readonly workerId: string;
+  readonly nodeId: string;
+  readonly nodeExecutionId: string;
+  readonly nodeAttempt: number;
+  readonly provider: string;
+  readonly model: string;
+  readonly requestFingerprint: string;
+  readonly status: string;
+  readonly providerResponseId?: string | null;
+  readonly hasResponse?: boolean;
+  readonly error?: SanitizedExecutionFailureSummary;
+}
+
+export function buildLlmInvocationEventPayload(
+  input: BuildLlmInvocationEventPayloadInput,
+): Prisma.InputJsonObject {
+  return {
+    schemaVersion: EXECUTION_EVENT_PAYLOAD_VERSION,
+    invocationId: input.invocationId,
+    workerId: input.workerId,
+    nodeId: input.nodeId,
+    nodeExecutionId: input.nodeExecutionId,
+    nodeAttempt: input.nodeAttempt,
+    provider: input.provider,
+    model: input.model,
+    requestFingerprint: input.requestFingerprint,
+    status: input.status,
+    ...(input.providerResponseId ? { providerResponseId: input.providerResponseId } : {}),
+    ...(input.hasResponse !== undefined ? { hasResponse: input.hasResponse } : {}),
+    ...(input.error !== undefined ? { error: input.error } : {}),
   } as unknown as Prisma.InputJsonObject;
 }
 

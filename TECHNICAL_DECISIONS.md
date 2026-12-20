@@ -95,6 +95,12 @@ The following architectural choices are explicitly marked as **OPEN** and await 
    - _Status_: **OPEN PROPOSAL** (30-day default retention).
    - _Resolution Strategy_: Define whether older executions are soft-deleted, exported to cold S3 storage, or permanently pruned via scheduled background cron jobs.
 
+### Phase 3D-B Addition — Durable LLM Invocation Ledger & Stateless Single-Request Gemini Adapter
+
+- **Decision**: Use the official `@google/genai@3.11.1` Interactions API (`ai.interactions.create`) in stateless, non-streaming, single-hop mode (`store: false`, `stream: false`, `automatic_continuation: false`, `retries: { strategy: 'none' }`, `maxRetries: 0`) paired with an additive PostgreSQL `LlmInvocation` ledger (`@@unique([executionId, nodeId])`, SHA-256 `requestFingerprint`, lease-fenced `REQUEST_STARTED -> RESPONSE_STORED -> COMPLETED | OUTCOME_UNKNOWN | FAILED`).
+- **Rationale**: External LLM requests are billable and cannot guarantee exactly-once remote execution. Persisting `REQUEST_STARTED` before transmission and `RESPONSE_STORED` before checkpoint completion prevents blind automatic replays after crashes, timeouts, or network drops, while keeping API keys and model IDs strictly inside the worker environment (`GEMINI_API_KEY`, `GEMINI_MODEL`).
+- **Trade-off**: Crashing between committing `REQUEST_STARTED` and transmitting the HTTP request yields a conservative `OUTCOME_UNKNOWN` requiring an intentional new execution rather than automatic retry. Client-side `AbortSignal` prevents further local writes on lease loss/timeout but cannot guarantee server-side cancellation.
+
 ---
 
 ## 6. Change-Control Process

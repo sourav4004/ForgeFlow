@@ -96,16 +96,13 @@ describe('ConfiguredWorkflowNode Composition and Discriminated Union', () => {
     type: 'LLM',
     position: { x: 150, y: 200 },
     config: {
-      provider: 'anthropic',
-      model: 'claude-3-7-sonnet',
+      provider: 'gemini',
       prompt: {
         type: 'literal',
         value: 'Analyze pull request diff for security vulnerabilities',
       },
       systemInstruction: 'You are an expert security engineer.',
-      temperature: 0.2,
       maxTokens: 4096,
-      responseFormat: 'json',
     },
   };
 
@@ -180,8 +177,7 @@ describe('ConfiguredWorkflowNode Composition and Discriminated Union', () => {
       const node = validLlmNode as ConfiguredWorkflowNode;
       if (node.type === 'LLM') {
         expectTypeOf(node).toEqualTypeOf<ConfiguredLlmNode>();
-        expectTypeOf(node.config.provider).toBeString();
-        expectTypeOf(node.config.model).toBeString();
+        expectTypeOf(node.config.provider).toEqualTypeOf<'gemini'>();
         expectTypeOf(node.config.prompt).toBeObject();
       }
 
@@ -389,8 +385,7 @@ describe('ConfiguredWorkflowNode Composition and Discriminated Union', () => {
       const result = ConfiguredWorkflowNodeSchema.safeParse(validLlmNode);
       expect(result.success).toBe(true);
       if (result.success && result.data.type === 'LLM') {
-        expect(result.data.config.provider).toBe('anthropic');
-        expect(result.data.config.model).toBe('claude-3-7-sonnet');
+        expect(result.data.config.provider).toBe('gemini');
       }
     });
 
@@ -594,24 +589,37 @@ describe('ConfiguredWorkflowNode Composition and Discriminated Union', () => {
       expect(result.success).toBe(false);
     });
 
-    it('26. rejects invalid LLM configuration (temperature out of range, missing model)', () => {
-      // Temperature > 2.0
+    it('26. rejects invalid LLM configuration (unsupported provider, model override, maxTokens out of range)', () => {
+      // Unsupported provider
       expect(
         ConfiguredWorkflowNodeSchema.safeParse({
           ...validLlmNode,
           config: {
             ...validLlmNode.config,
-            temperature: 2.5,
+            provider: 'openai',
           },
         }).success,
       ).toBe(false);
 
-      // Missing model
-      const { model: _, ...noModelConfig } = validLlmNode.config;
+      // Model override rejected (model comes exclusively from worker env)
       expect(
         ConfiguredWorkflowNodeSchema.safeParse({
           ...validLlmNode,
-          config: noModelConfig,
+          config: {
+            ...validLlmNode.config,
+            model: 'gemini-2.5-flash',
+          },
+        }).success,
+      ).toBe(false);
+
+      // maxTokens out of range
+      expect(
+        ConfiguredWorkflowNodeSchema.safeParse({
+          ...validLlmNode,
+          config: {
+            ...validLlmNode.config,
+            maxTokens: 99999,
+          },
         }).success,
       ).toBe(false);
     });

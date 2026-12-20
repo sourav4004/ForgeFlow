@@ -7,6 +7,9 @@ export type WorkflowRuntimeErrorCode =
   | 'INVALID_NODE_INPUT'
   | 'MISSING_DATA_REFERENCE'
   | 'TRANSFORM_EXECUTION_FAILED'
+  | 'LLM_PROVIDER_NOT_CONFIGURED'
+  | 'LLM_PROVIDER_FAILED'
+  | 'LLM_OUTCOME_UNKNOWN'
   | 'EXECUTION_LEASE_LOST'
   | 'NODE_STATE_CONFLICT'
   | 'EXECUTION_LIFECYCLE_CONFLICT'
@@ -65,6 +68,35 @@ export class TransformExecutionError extends WorkflowRuntimeError {
   }
 }
 
+export class LlmProviderNotConfiguredError extends WorkflowRuntimeError {
+  constructor(message: string, options?: ErrorOptions) {
+    super('LLM_PROVIDER_NOT_CONFIGURED', message, options);
+  }
+}
+
+export class LlmProviderRequestError extends WorkflowRuntimeError {
+  public readonly providerCode: string | undefined;
+  public readonly httpStatus: number | undefined;
+
+  constructor(
+    message: string,
+    options?: ErrorOptions & { readonly providerCode?: string; readonly httpStatus?: number },
+  ) {
+    super('LLM_PROVIDER_FAILED', message, options);
+    this.providerCode = options?.providerCode;
+    this.httpStatus = options?.httpStatus;
+  }
+}
+
+export class LlmOutcomeUnknownError extends WorkflowRuntimeError {
+  public readonly providerCode: string | undefined;
+
+  constructor(message: string, options?: ErrorOptions & { readonly providerCode?: string }) {
+    super('LLM_OUTCOME_UNKNOWN', message, options);
+    this.providerCode = options?.providerCode;
+  }
+}
+
 export class ExecutionLeaseLostError extends WorkflowRuntimeError {
   constructor(message: string, options?: ErrorOptions) {
     super('EXECUTION_LEASE_LOST', message, options);
@@ -88,6 +120,34 @@ export class RuntimePersistenceError extends WorkflowRuntimeError {
 }
 
 export function toSanitizedExecutionFailureInput(error: unknown): ExecutionFailureInput {
+  if (error instanceof LlmProviderRequestError) {
+    return {
+      code: error.code,
+      message: error.message,
+      retryable: false,
+      ...(error.providerCode !== undefined || error.httpStatus !== undefined
+        ? {
+            details: {
+              ...(error.providerCode !== undefined ? { providerCode: error.providerCode } : {}),
+              ...(error.httpStatus !== undefined ? { httpStatus: error.httpStatus } : {}),
+            },
+          }
+        : {}),
+    };
+  }
+
+  if (error instanceof LlmOutcomeUnknownError) {
+    return {
+      code: error.code,
+      message: error.message,
+      retryable: false,
+      details: {
+        ambiguousOutcome: true,
+        ...(error.providerCode !== undefined ? { providerCode: error.providerCode } : {}),
+      },
+    };
+  }
+
   if (error instanceof WorkflowRuntimeError) {
     return {
       code: error.code,

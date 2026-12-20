@@ -6,6 +6,9 @@ export {
   InvalidNodeInputError,
   MissingDataReferenceError,
   TransformExecutionError,
+  LlmProviderNotConfiguredError,
+  LlmProviderRequestError,
+  LlmOutcomeUnknownError,
   ExecutionLeaseLostError,
   RuntimePersistenceError,
   toSanitizedExecutionFailureInput,
@@ -28,7 +31,7 @@ export {
   type ExecuteWorkflowResult,
 } from './runtime-types.js';
 
-export { planPhase3ALinearWorkflow } from './linear-graph-planner.js';
+export { planLinearWorkflow, planPhase3ALinearWorkflow } from './linear-graph-planner.js';
 
 export {
   isPlainJsonObject,
@@ -49,6 +52,8 @@ export {
 
 export {
   DeterministicWorkflowRunner,
+  resolveLlmPromptText,
+  computeLlmRequestFingerprint,
   type DeterministicWorkflowRunnerDependencies,
 } from './deterministic-workflow-runner.js';
 

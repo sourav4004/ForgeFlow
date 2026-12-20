@@ -6,6 +6,7 @@ allowBuilds:
   '@swc/core': true
   msgpackr-extract: false
   prisma: true
+  protobufjs: false
 minimumReleaseAgeExclude:
   - '@next/env@16.4.5'
   - '@next/eslint-plugin-next@16.4.5'

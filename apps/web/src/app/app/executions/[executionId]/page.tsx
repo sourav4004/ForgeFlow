@@ -3,11 +3,13 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import type {
-  ExecutionDetailDto,
-  ExecutionEventDto,
-  ExecutionStatusDto,
-  NodeExecutionSummaryDto,
+import {
+  LlmInvocationResultSchema,
+  type ExecutionDetailDto,
+  type ExecutionEventDto,
+  type ExecutionStatusDto,
+  type LlmInvocationResult,
+  type NodeExecutionSummaryDto,
 } from '@flowforge/contracts';
 import { EmptyState, ErrorAlert, LoadingState, StatusBadge } from '../../../../components/ui';
 import { useAuth } from '../../../../lib/auth-context';
@@ -23,6 +25,29 @@ const TERMINAL_EXECUTION_STATUSES: ReadonlySet<ExecutionStatusDto> = new Set([
 
 const POLL_BACKOFF_DELAYS_MS = [1_500, 2_000, 3_000, 5_000] as const;
 const MAX_AUTO_POLL_ATTEMPTS = 60;
+
+function extractLlmResult(output: unknown): LlmInvocationResult | null {
+  const direct = LlmInvocationResultSchema.safeParse(output);
+  if (direct.success) {
+    return direct.data;
+  }
+  if (typeof output === 'object' && output !== null && !Array.isArray(output)) {
+    for (const value of Object.values(output as Record<string, unknown>)) {
+      const nested = LlmInvocationResultSchema.safeParse(value);
+      if (nested.success) {
+        return nested.data;
+      }
+    }
+  }
+  return null;
+}
+
+function isLlmOutcomeUnknownError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null || Array.isArray(error)) {
+    return false;
+  }
+  return (error as { code?: unknown }).code === 'LLM_OUTCOME_UNKNOWN';
+}
 
 export default function ExecutionDetailPage() {
   const params = useParams<{ executionId: string }>();
@@ -413,14 +438,67 @@ export default function ExecutionDetailPage() {
       ) : null}
 
       {execution.status === 'FAILED' ? (
-        <div className="ff-alert" data-tone="error" role="alert">
-          <strong>Execution Failed (FAILED)</strong>
+        <div
+          className="ff-alert"
+          data-tone={isLlmOutcomeUnknownError(execution.error) ? 'warning' : 'error'}
+          role="alert"
+        >
+          <strong>
+            {isLlmOutcomeUnknownError(execution.error)
+              ? 'Ambiguous LLM Provider Outcome (Automatic Retry Disabled)'
+              : 'Execution Failed (FAILED)'}
+          </strong>
           <span>
-            Execution halted with a persisted failure record. Inspect the persisted error details
-            and node checkpoints below.
+            {isLlmOutcomeUnknownError(execution.error)
+              ? 'The worker could not confirm whether Gemini finished processing the request (for example due to timeout, disconnect, or crash). Automatic retry was suppressed to avoid duplicate provider charges. Start a new execution only if you intentionally want a fresh call.'
+              : 'Execution halted with a persisted failure record. Inspect the persisted error details and node checkpoints below.'}
           </span>
         </div>
       ) : null}
+
+      {(() => {
+        const llmResult = extractLlmResult(execution.output);
+        if (!llmResult) {
+          return null;
+        }
+        return (
+          <section className="ff-card" aria-label="LLM Generated Output">
+            <div className="ff-card-header">
+              <h2 className="ff-card-title">LLM Response</h2>
+              <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                <StatusBadge label={`provider: ${llmResult.provider}`} tone="accent" />
+                <StatusBadge label={`model: ${llmResult.model}`} />
+                {llmResult.status ? <StatusBadge label={llmResult.status} /> : null}
+              </div>
+            </div>
+            <pre className="ff-code-block" style={{ whiteSpace: 'pre-wrap' }}>
+              {llmResult.text}
+            </pre>
+            {llmResult.usage ? (
+              <div
+                style={{
+                  display: 'flex',
+                  gap: '1rem',
+                  flexWrap: 'wrap',
+                  marginTop: '0.65rem',
+                  fontSize: '0.8rem',
+                  color: 'var(--ff-text-secondary)',
+                }}
+              >
+                {llmResult.usage.inputTokens !== undefined ? (
+                  <span className="ff-mono">Input tokens: {llmResult.usage.inputTokens}</span>
+                ) : null}
+                {llmResult.usage.outputTokens !== undefined ? (
+                  <span className="ff-mono">Output tokens: {llmResult.usage.outputTokens}</span>
+                ) : null}
+                {llmResult.usage.totalTokens !== undefined ? (
+                  <span className="ff-mono">Total tokens: {llmResult.usage.totalTokens}</span>
+                ) : null}
+              </div>
+            ) : null}
+          </section>
+        );
+      })()}
 
       {pollWarning ? (
         <div className="ff-alert" data-tone="warning" role="status">

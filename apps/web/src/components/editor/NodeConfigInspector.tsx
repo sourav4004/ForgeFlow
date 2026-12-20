@@ -3,11 +3,19 @@
 import { useState } from 'react';
 import {
   InputNodeConfigSchema,
+  LLM_DEFAULT_MAX_TOKENS,
+  LLM_MAX_TOKENS_MAX,
+  LLM_MAX_TOKENS_MIN,
+  LLM_PROMPT_LITERAL_MAX_LENGTH,
+  LLM_SYSTEM_INSTRUCTION_MAX_LENGTH,
+  LlmNodeConfigSchema,
   OutputNodeConfigSchema,
   TransformNodeConfigSchema,
   type InputFieldDefinition,
   type InputFieldType,
   type InputNodeConfig,
+  type LlmNodeConfig,
+  type LlmPromptBinding,
   type MathOperator,
   type OutputNodeConfig,
   type TransformNodeConfig,
@@ -27,6 +35,10 @@ function getTypedNodeValidationIssues(node: WorkflowNode): readonly string[] {
   }
   if (node.type === 'TRANSFORM') {
     const parsed = TransformNodeConfigSchema.safeParse(node.config);
+    return parsed.success ? [] : parsed.error.issues.map((i) => i.message);
+  }
+  if (node.type === 'LLM') {
+    const parsed = LlmNodeConfigSchema.safeParse(node.config);
     return parsed.success ? [] : parsed.error.issues.map((i) => i.message);
   }
   if (node.type === 'OUTPUT') {
@@ -68,9 +80,36 @@ function normalizeInputConfig(config: WorkflowNodeConfig): InputNodeConfig {
 }
 
 function serializeToNodeConfig(
-  next: InputNodeConfig | TransformNodeConfig | OutputNodeConfig,
+  next: InputNodeConfig | TransformNodeConfig | LlmNodeConfig | OutputNodeConfig,
 ): WorkflowNodeConfig {
   return JSON.parse(JSON.stringify(next)) as WorkflowNodeConfig;
+}
+
+function normalizeLlmConfig(config: WorkflowNodeConfig): LlmNodeConfig {
+  const parsed = LlmNodeConfigSchema.safeParse(config);
+  if (parsed.success) {
+    return parsed.data;
+  }
+  const rawPrompt =
+    typeof config['prompt'] === 'object' &&
+    config['prompt'] !== null &&
+    !Array.isArray(config['prompt'])
+      ? (config['prompt'] as LlmPromptBinding)
+      : ({
+          type: 'reference',
+          reference: { source: 'input', field: 'prompt', path: [] },
+        } as LlmPromptBinding);
+  return {
+    provider: 'gemini',
+    prompt: rawPrompt,
+    ...(typeof config['systemInstruction'] === 'string' &&
+    config['systemInstruction'].trim().length > 0
+      ? { systemInstruction: config['systemInstruction'] }
+      : {}),
+    ...(typeof config['maxTokens'] === 'number' && Number.isInteger(config['maxTokens'])
+      ? { maxTokens: config['maxTokens'] }
+      : { maxTokens: LLM_DEFAULT_MAX_TOKENS }),
+  };
 }
 
 function normalizeTransformConfig(config: WorkflowNodeConfig): TransformNodeConfig {
@@ -230,6 +269,14 @@ export function NodeConfigInspector({
           upstreamNodeIds={upstreamNodeIds}
           onChange={(next) => onUpdateConfig(node.id, serializeToNodeConfig(next))}
         />
+      ) : node.type === 'LLM' ? (
+        <LlmNodeInspectorSection
+          config={normalizeLlmConfig(node.config)}
+          disabled={readOnly}
+          inputFieldOptions={inputFieldOptions}
+          upstreamNodeIds={upstreamNodeIds}
+          onChange={(next) => onUpdateConfig(node.id, serializeToNodeConfig(next))}
+        />
       ) : node.type === 'OUTPUT' ? (
         <OutputNodeInspectorSection
           config={normalizeOutputConfig(node.config)}
@@ -243,8 +290,8 @@ export function NodeConfigInspector({
       ) : (
         <div className="ff-alert" data-tone="info">
           <span>
-            Node type <strong>{node.type}</strong> is preserved read-only in Phase 3C. Editing is
-            supported for INPUT, TRANSFORM, and OUTPUT nodes.
+            Node type <strong>{node.type}</strong> is preserved read-only. Editing is supported for
+            INPUT, TRANSFORM, LLM (Gemini), and OUTPUT nodes.
           </span>
           <pre className="ff-code-block">{JSON.stringify(node.config, null, 2)}</pre>
         </div>
@@ -868,6 +915,189 @@ function OutputNodeInspectorSection({
           ) : null}
         </div>
       ))}
+    </div>
+  );
+}
+
+function LlmNodeInspectorSection({
+  config,
+  disabled,
+  inputFieldOptions,
+  upstreamNodeIds,
+  onChange,
+}: {
+  readonly config: LlmNodeConfig;
+  readonly disabled: boolean;
+  readonly inputFieldOptions: readonly string[];
+  readonly upstreamNodeIds: readonly string[];
+  readonly onChange: (next: LlmNodeConfig) => void;
+}) {
+  const promptMode = config.prompt.type;
+  const maxTokensValue = config.maxTokens ?? LLM_DEFAULT_MAX_TOKENS;
+
+  const updateSystemInstruction = (rawValue: string) => {
+    const { systemInstruction: _removed, ...rest } = config;
+    if (rawValue.trim().length === 0) {
+      onChange(rest);
+      return;
+    }
+    onChange({
+      ...rest,
+      systemInstruction: rawValue,
+    });
+  };
+
+  const updatePromptMode = (nextMode: 'literal' | 'reference') => {
+    if (nextMode === 'literal') {
+      onChange({
+        ...config,
+        prompt: {
+          type: 'literal',
+          value: 'Summarize the provided workflow input concisely.',
+        },
+      });
+    } else {
+      onChange({
+        ...config,
+        prompt: {
+          type: 'reference',
+          reference: {
+            source: 'input',
+            field: inputFieldOptions[0] ?? 'prompt',
+            path: [],
+          },
+        },
+      });
+    }
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+      <div className="ff-alert" data-tone="info" style={{ fontSize: '0.78rem' }}>
+        <strong>Provider: Gemini</strong>
+        <span>
+          The model ID and API key are configured exclusively on the worker (
+          <code className="ff-mono">GEMINI_MODEL</code> /{' '}
+          <code className="ff-mono">GEMINI_API_KEY</code>). Actual model availability is determined
+          when the worker runs.
+        </span>
+      </div>
+
+      <div className="ff-field">
+        <label className="ff-label" htmlFor="llm-provider">
+          Provider
+        </label>
+        <input
+          id="llm-provider"
+          type="text"
+          className="ff-input ff-mono"
+          value="gemini"
+          disabled
+          readOnly
+        />
+      </div>
+
+      <div className="ff-field">
+        <label className="ff-label" htmlFor="llm-system-instruction">
+          System Instruction (optional, separate from user prompt)
+        </label>
+        <textarea
+          id="llm-system-instruction"
+          className="ff-textarea"
+          value={config.systemInstruction ?? ''}
+          disabled={disabled}
+          maxLength={LLM_SYSTEM_INSTRUCTION_MAX_LENGTH}
+          placeholder="Answer concisely in plain text."
+          onChange={(e) => updateSystemInstruction(e.target.value)}
+        />
+        <span className="ff-help">
+          Upstream workflow data is never promoted into system instruction.
+        </span>
+      </div>
+
+      <div className="ff-field">
+        <label className="ff-label" htmlFor="llm-prompt-mode">
+          User Prompt Source
+        </label>
+        <select
+          id="llm-prompt-mode"
+          className="ff-select"
+          value={promptMode}
+          disabled={disabled}
+          onChange={(e) => updatePromptMode(e.target.value as 'literal' | 'reference')}
+        >
+          <option value="reference">Reference (input or upstream node output)</option>
+          <option value="literal">Literal Prompt Text</option>
+        </select>
+      </div>
+
+      {config.prompt.type === 'literal' ? (
+        <div className="ff-field">
+          <label className="ff-label" htmlFor="llm-prompt-literal">
+            User Prompt Text
+          </label>
+          <textarea
+            id="llm-prompt-literal"
+            className="ff-textarea"
+            value={config.prompt.value}
+            disabled={disabled}
+            maxLength={LLM_PROMPT_LITERAL_MAX_LENGTH}
+            onChange={(e) =>
+              onChange({
+                ...config,
+                prompt: {
+                  type: 'literal',
+                  value: e.target.value,
+                },
+              })
+            }
+          />
+        </div>
+      ) : (
+        <ValueReferenceEditor
+          reference={config.prompt.reference}
+          disabled={disabled}
+          inputFieldOptions={inputFieldOptions}
+          upstreamNodeIds={upstreamNodeIds}
+          onChange={(reference) =>
+            onChange({
+              ...config,
+              prompt: {
+                type: 'reference',
+                reference,
+              },
+            })
+          }
+        />
+      )}
+
+      <div className="ff-field">
+        <label className="ff-label" htmlFor="llm-max-tokens">
+          Max Output Tokens ({LLM_MAX_TOKENS_MIN}&ndash;{LLM_MAX_TOKENS_MAX})
+        </label>
+        <input
+          id="llm-max-tokens"
+          type="number"
+          min={LLM_MAX_TOKENS_MIN}
+          max={LLM_MAX_TOKENS_MAX}
+          step={1}
+          className="ff-input ff-mono"
+          value={maxTokensValue}
+          disabled={disabled}
+          onChange={(e) => {
+            const parsed = Number.parseInt(e.target.value, 10);
+            const { maxTokens: _removed, ...rest } = config;
+            if (!Number.isInteger(parsed)) {
+              onChange(rest);
+              return;
+            }
+            onChange({
+              ...rest,
+              maxTokens: Math.min(LLM_MAX_TOKENS_MAX, Math.max(LLM_MAX_TOKENS_MIN, parsed)),
+            });
+          }}
+        />
+      </div>
     </div>
   );
 }

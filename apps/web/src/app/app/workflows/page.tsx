@@ -9,12 +9,13 @@ import { useAuth } from '../../../lib/auth-context';
 import { ApiClientError } from '../../../lib/errors';
 import {
   buildStarterLinearWorkflowGraph,
+  buildStarterLlmWorkflowGraph,
   formatDateTime,
   formatShortId,
 } from '../../../lib/formatters';
 import { useWorkspace } from '../../../lib/workspace-context';
 
-type DraftTemplateOption = 'starter_linear' | 'empty_canvas' | 'null_draft';
+type DraftTemplateOption = 'starter_linear' | 'starter_llm' | 'empty_canvas' | 'null_draft';
 
 export default function WorkflowsPage() {
   const router = useRouter();
@@ -108,9 +109,11 @@ export default function WorkflowsPage() {
     const draftGraph =
       template === 'starter_linear'
         ? buildStarterLinearWorkflowGraph()
-        : template === 'empty_canvas'
-          ? { nodes: [], edges: [] }
-          : null;
+        : template === 'starter_llm'
+          ? buildStarterLlmWorkflowGraph()
+          : template === 'empty_canvas'
+            ? { nodes: [], edges: [] }
+            : null;
 
     const payload = {
       name,
@@ -341,6 +344,9 @@ export default function WorkflowsPage() {
                 >
                   <option value="starter_linear">
                     Starter Pipeline (INPUT &rarr; TRANSFORM &rarr; OUTPUT)
+                  </option>
+                  <option value="starter_llm">
+                    Starter Gemini LLM (INPUT &rarr; LLM &rarr; OUTPUT)
                   </option>
                   <option value="empty_canvas">Empty Draft Graph (0 nodes, 0 edges)</option>
                   <option value="null_draft">Uninitialized Draft (SQL NULL)</option>

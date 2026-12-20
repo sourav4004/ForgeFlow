@@ -65,8 +65,7 @@ function createLlmNode(id: string, prompt: LlmPromptBinding): WorkflowNode {
     type: 'LLM',
     position: { x: 200, y: 200 },
     config: {
-      provider: 'google',
-      model: 'gemini-1.5-pro',
+      provider: 'gemini',
       prompt,
     } as unknown as WorkflowNodeConfig,
   };

@@ -122,22 +122,27 @@ export {
 } from './workflow/node-configs/condition-config.js';
 
 export {
-  LLM_PROVIDER_MAX_LENGTH,
+  LLM_SUPPORTED_PROVIDERS,
   LLM_MODEL_MAX_LENGTH,
   LLM_PROMPT_LITERAL_MAX_LENGTH,
   LLM_SYSTEM_INSTRUCTION_MAX_LENGTH,
-  LLM_TEMPERATURE_MIN,
-  LLM_TEMPERATURE_MAX,
   LLM_MAX_TOKENS_MIN,
   LLM_MAX_TOKENS_MAX,
+  LLM_DEFAULT_MAX_TOKENS,
+  LLM_INTERACTION_ID_MAX_LENGTH,
+  LLM_STATUS_MAX_LENGTH,
+  LlmProviderSchema,
+  type LlmProvider,
   LlmPromptLiteralBindingSchema,
   type LlmPromptLiteralBinding,
   LlmPromptBindingSchema,
   type LlmPromptBinding,
-  LlmResponseFormatSchema,
-  type LlmResponseFormat,
   LlmNodeConfigSchema,
   type LlmNodeConfig,
+  LlmTokenUsageSchema,
+  type LlmTokenUsage,
+  LlmInvocationResultSchema,
+  type LlmInvocationResult,
 } from './workflow/node-configs/llm-config.js';
 
 export {

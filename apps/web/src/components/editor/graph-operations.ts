@@ -1,4 +1,5 @@
 import {
+  LLM_DEFAULT_MAX_TOKENS,
   WorkflowGraphSchema,
   type WorkflowEdge,
   type WorkflowGraph,
@@ -12,7 +13,7 @@ import {
   type WorkflowPublishReadinessBlockingIssue,
 } from '@flowforge/workflow-core';
 
-export const PHASE_3C_NODE_TYPES = ['INPUT', 'TRANSFORM', 'OUTPUT'] as const;
+export const PHASE_3C_NODE_TYPES = ['INPUT', 'TRANSFORM', 'LLM', 'OUTPUT'] as const;
 export type Phase3CNodeType = (typeof PHASE_3C_NODE_TYPES)[number];
 
 export interface ConnectNodesResult {
@@ -50,6 +51,15 @@ export function createDefaultNodeConfig(type: Phase3CNodeType): WorkflowNodeConf
             },
           },
         ],
+      };
+    case 'LLM':
+      return {
+        provider: 'gemini',
+        prompt: {
+          type: 'reference',
+          reference: { source: 'input', field: 'prompt', path: [] },
+        },
+        maxTokens: LLM_DEFAULT_MAX_TOKENS,
       };
     case 'OUTPUT':
       return {
@@ -248,18 +258,29 @@ export function analyzeDraftValidation(graph: WorkflowGraph | null): DraftValida
   }
 
   const nodesById = new Map(parsed.data.nodes.map((node) => [node.id, node] as const));
-  const [n0, n1, n2] = readiness.topologicalNodeIds;
-  const phase3ALinearCompatible =
-    parsed.data.nodes.length === 3 &&
-    parsed.data.edges.length === 2 &&
-    n0 !== undefined &&
-    n1 !== undefined &&
-    n2 !== undefined &&
-    nodesById.get(n0)?.type === 'INPUT' &&
-    nodesById.get(n1)?.type === 'TRANSFORM' &&
-    nodesById.get(n2)?.type === 'OUTPUT' &&
-    parsed.data.edges.some((e) => e.source === n0 && e.target === n1 && !e.conditionOutcome) &&
-    parsed.data.edges.some((e) => e.source === n1 && e.target === n2 && !e.conditionOutcome);
+  const topo = readiness.topologicalNodeIds;
+  const shape = topo.map((id) => nodesById.get(id)?.type ?? '');
+  const supportedLinearShapes: readonly (readonly string[])[] = [
+    ['INPUT', 'TRANSFORM', 'OUTPUT'],
+    ['INPUT', 'LLM', 'OUTPUT'],
+    ['INPUT', 'TRANSFORM', 'LLM', 'OUTPUT'],
+  ];
+  const matchesShape = supportedLinearShapes.some(
+    (expected) => expected.length === shape.length && expected.every((t, i) => shape[i] === t),
+  );
+  const hasLinearEdges =
+    matchesShape &&
+    parsed.data.edges.length === topo.length - 1 &&
+    topo.slice(0, -1).every((srcId, i) => {
+      const targetId = topo[i + 1];
+      return (
+        targetId !== undefined &&
+        parsed.data.edges.some(
+          (e) => e.source === srcId && e.target === targetId && !e.conditionOutcome,
+        )
+      );
+    });
+  const phase3ALinearCompatible = hasLinearEdges;
 
   return {
     isNullDraft: false,

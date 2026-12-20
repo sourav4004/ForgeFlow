@@ -131,6 +131,7 @@ describe('Phase 3D-A Worker Config, Redis Safety, Queue Contracts, Relay & Consu
         executionLeaseDurationMs: 45_000,
         executionHeartbeatIntervalMs: 15_000,
         executionSweepIntervalMs: 10_000,
+        llm: null,
       });
 
       expect(redactConnectionUrl(config.databaseUrl)).toBe(

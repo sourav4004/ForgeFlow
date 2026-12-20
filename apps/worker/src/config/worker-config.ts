@@ -25,6 +25,7 @@ export const DEFAULT_FLOWFORGE_QUEUE_NAME = 'flowforge-executions';
 export const DEFAULT_OUTBOX_POLL_INTERVAL_MS = 1_000;
 export const DEFAULT_WORKER_CONCURRENCY = 4;
 export const DEFAULT_EXECUTION_SWEEP_INTERVAL_MS = 15_000;
+export const DEFAULT_LLM_REQUEST_TIMEOUT_MS = 30_000;
 
 export const MIN_POLL_INTERVAL_MS = 50;
 export const MAX_POLL_INTERVAL_MS = 60_000;
@@ -32,8 +33,18 @@ export const MIN_WORKER_CONCURRENCY = 1;
 export const MAX_WORKER_CONCURRENCY = 50;
 export const MIN_SWEEP_INTERVAL_MS = 100;
 export const MAX_SWEEP_INTERVAL_MS = 300_000;
+export const MIN_LLM_REQUEST_TIMEOUT_MS = 1_000;
+export const MAX_LLM_REQUEST_TIMEOUT_MS = 300_000;
 
 const QUEUE_NAME_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
+const GEMINI_MODEL_PATTERN = /^[A-Za-z0-9._:/-]{1,100}$/;
+
+export interface WorkerLlmConfig {
+  readonly provider: 'gemini';
+  readonly apiKey: string;
+  readonly model: string;
+  readonly requestTimeoutMs: number;
+}
 
 export interface WorkerConfig {
   readonly nodeEnv: string;
@@ -49,6 +60,7 @@ export interface WorkerConfig {
   readonly executionLeaseDurationMs: number;
   readonly executionHeartbeatIntervalMs: number;
   readonly executionSweepIntervalMs: number;
+  readonly llm: WorkerLlmConfig | null;
 }
 
 export class WorkerConfigError extends Error {
@@ -230,6 +242,55 @@ export function loadAndValidateWorkerConfig(env: NodeJS.ProcessEnv = process.env
       DEFAULT_EXECUTION_SWEEP_INTERVAL_MS,
       MIN_SWEEP_INTERVAL_MS,
       MAX_SWEEP_INTERVAL_MS,
+    ),
+    llm: loadOptionalWorkerLlmConfig(env),
+  };
+}
+
+function loadOptionalWorkerLlmConfig(env: NodeJS.ProcessEnv): WorkerLlmConfig | null {
+  const apiKey = env.GEMINI_API_KEY?.trim() || '';
+  const model = env.GEMINI_MODEL?.trim() || '';
+  const hasTimeoutEnv = Boolean(env.LLM_REQUEST_TIMEOUT_MS?.trim());
+
+  if (!apiKey && !model) {
+    if (hasTimeoutEnv) {
+      readBoundedInteger(
+        env,
+        'LLM_REQUEST_TIMEOUT_MS',
+        DEFAULT_LLM_REQUEST_TIMEOUT_MS,
+        MIN_LLM_REQUEST_TIMEOUT_MS,
+        MAX_LLM_REQUEST_TIMEOUT_MS,
+      );
+    }
+    return null;
+  }
+
+  if (!apiKey) {
+    throw new WorkerConfigError(
+      "Missing required worker environment variable 'GEMINI_API_KEY' when 'GEMINI_MODEL' is configured.",
+    );
+  }
+  if (!model) {
+    throw new WorkerConfigError(
+      "Missing required worker environment variable 'GEMINI_MODEL' when 'GEMINI_API_KEY' is configured.",
+    );
+  }
+  if (!GEMINI_MODEL_PATTERN.test(model)) {
+    throw new WorkerConfigError(
+      "Invalid 'GEMINI_MODEL'. Expected 1..100 characters matching [A-Za-z0-9._:/-].",
+    );
+  }
+
+  return {
+    provider: 'gemini',
+    apiKey,
+    model,
+    requestTimeoutMs: readBoundedInteger(
+      env,
+      'LLM_REQUEST_TIMEOUT_MS',
+      DEFAULT_LLM_REQUEST_TIMEOUT_MS,
+      MIN_LLM_REQUEST_TIMEOUT_MS,
+      MAX_LLM_REQUEST_TIMEOUT_MS,
     ),
   };
 }

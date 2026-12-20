@@ -1,6 +1,7 @@
 import {
   createPrismaClient,
   ExecutionLifecycleRepository,
+  LlmInvocationRepository,
   NodeExecutionRepository,
   OutboxDeliveryRepository,
   type PrismaClient,
@@ -8,6 +9,7 @@ import {
 import { Queue } from 'bullmq';
 import { redactConnectionUrl, type WorkerConfig } from './config/worker-config.js';
 import { ExecutionQueueWorker } from './consumer/execution-job-processor.js';
+import { GeminiLlmProvider } from './llm/gemini-provider.js';
 import { createBullMqConnectionOptions } from './queue/execution-queue-contracts.js';
 import { ExecutionOutboxRelay } from './relay/outbox-relay.js';
 import { DeterministicWorkflowRunner } from './runtime/deterministic-workflow-runner.js';
@@ -67,13 +69,23 @@ export class FlowForgeWorkerService {
     this.queue = new Queue(config.queueName, { connection });
     this.lifecycleRepo = new ExecutionLifecycleRepository(this.prisma);
     const nodeRepo = new NodeExecutionRepository(this.prisma);
+    const llmInvocationRepo = new LlmInvocationRepository(this.prisma);
     const outboxRepo = new OutboxDeliveryRepository(this.prisma);
+    const llmProvider = config.llm
+      ? new GeminiLlmProvider({
+          apiKey: config.llm.apiKey,
+          model: config.llm.model,
+        })
+      : null;
 
     this.runner = new DeterministicWorkflowRunner({
       prisma: this.prisma,
       workerId: config.workerId,
       lifecycleRepo: this.lifecycleRepo,
       nodeRepo,
+      llmInvocationRepo,
+      llmProvider,
+      ...(config.llm ? { llmRequestTimeoutMs: config.llm.requestTimeoutMs } : {}),
       logger: this.logger,
     });
 
@@ -119,6 +131,10 @@ export class FlowForgeWorkerService {
       concurrency: this.config.concurrency,
       database: redactConnectionUrl(this.config.databaseUrl),
       redis: redactConnectionUrl(this.config.redisUrl),
+      llmEnabled: this.config.llm !== null,
+      ...(this.config.llm
+        ? { llmProvider: this.config.llm.provider, llmModel: this.config.llm.model }
+        : {}),
     });
   }
 

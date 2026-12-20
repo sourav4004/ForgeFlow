@@ -612,8 +612,7 @@ describe('Human APPROVAL Node Configuration Schema', () => {
             type: 'LLM',
             position: { x: 0, y: 0 },
             config: {
-              provider: 'google',
-              model: 'gemini-2.5-pro',
+              provider: 'gemini',
               prompt: { type: 'literal', value: 'Generate deployment plan' },
             },
           },

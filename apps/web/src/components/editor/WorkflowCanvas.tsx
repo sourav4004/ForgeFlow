@@ -16,6 +16,13 @@ function summarizeNodeConfig(node: WorkflowNode): string {
     const rules = Array.isArray(node.config['rules']) ? node.config['rules'].length : 0;
     return `${rules} transform rule${rules === 1 ? '' : 's'}`;
   }
+  if (node.type === 'LLM') {
+    const provider =
+      typeof node.config['provider'] === 'string' ? node.config['provider'] : 'gemini';
+    const maxTokens =
+      typeof node.config['maxTokens'] === 'number' ? ` · max ${node.config['maxTokens']} tok` : '';
+    return `${provider} (worker model)${maxTokens}`;
+  }
   if (node.type === 'OUTPUT') {
     const mapping =
       typeof node.config['payloadMapping'] === 'object' && node.config['payloadMapping'] !== null

@@ -1500,6 +1500,36 @@ To maintain technical integrity and prevent false assumptions, verification evid
 - **Known Limitations**:
   - Same deferred Phase 3D-B+ / Phase 4 capabilities (`CONDITION` branching, non-linear DAGs, node retries, LLM/MCP nodes, `PAUSED`/`WAITING_FOR_APPROVAL`, SSE streaming) and absent Chrome `DevToolsActivePort` for interactive browser verification.
 
+### Milestone 3D-B — First Real LLM Node (Gemini Integration & Durable Invocation Ledger)
+
+- **Date**: 2026-12-20
+- **Status**: `COMPLETED` (Offline, Double Live PostgreSQL/Redis, Deterministic E2E & Real Gemini 3.8 Flash Cross-Process E2E Passed)
+- **Scope**: Enable `INPUT -> LLM -> OUTPUT` and `INPUT -> TRANSFORM -> LLM -> OUTPUT` using Google's official `@google/genai@3.11.1` Interactions API adapter (`store: false`, `stream: false`, `automatic_continuation: false`, `retries: { strategy: 'none' }`, `maxRetries: 0`) through the existing API -> PostgreSQL Outbox -> Relay -> BullMQ -> Worker -> PostgreSQL -> Frontend pipeline, with a lease-fenced `LlmInvocation` ledger preventing duplicate billable calls during crash recovery or ambiguous timeouts.
+- **Files Created**:
+  - `packages/database/prisma/migrations/20261219120000_add_llm_invocation_ledger/migration.sql`
+  - `packages/database/src/llm/llm-invocation-types.ts`, `llm-invocation.repository.ts`
+  - `apps/worker/src/llm/llm-provider-types.ts`, `gemini-provider.ts`, `index.ts`
+  - `apps/worker/scripts/verify-live-llm-e2e.mjs` (opt-in `FLOWFORGE_LIVE_LLM=1`, fail-closed)
+  - `apps/worker/test/gemini-provider.spec.ts`, `llm-runtime.spec.ts`, `test/integration/llm-invocation-recovery.spec.ts`
+  - `apps/web/test/llm-workflow-ui.spec.tsx`
+- **Files Modified**:
+  - `pnpm-workspace.yaml` (`protobufjs: false`), `pnpm-lock.yaml`, `apps/worker/package.json` (`@google/genai: 3.11.1`, `test:live-llm`), `apps/worker/.env.example`
+  - `packages/contracts/src/workflow/node-configs/llm-config.ts`, `src/index.ts`, contract & workflow-core tests updated for strict Gemini-only contract
+  - `packages/database/prisma/schema.prisma`, `src/client.ts`, `src/execution/execution-events.ts`, `src/index.ts`
+  - `apps/worker/src/config/worker-config.ts`, `src/consumer/execution-job-processor.ts`, `src/worker-service.ts`, `src/runtime/{runtime-errors,runtime-types,linear-graph-planner,deterministic-workflow-runner,index}.ts`, worker tests
+  - `apps/web/src/components/editor/{graph-operations,WorkflowCanvas,WorkflowEditor,NodeConfigInspector}.tsx`/`.ts`, `src/lib/formatters.ts`, `src/app/app/workflows/page.tsx`, `src/app/app/executions/[executionId]/page.tsx`, `test/workflow-editor.spec.tsx`
+  - Docs: `README.md`, `ARCHITECTURE.md`, `TECHNICAL_DECISIONS.md`, `DEVELOPMENT_PLAN.md`, `DEVELOPMENT_LOG.md`, `CHANGELOG.md`
+- **Verification**: `[AGENT-LOCAL]`
+  - Offline checks passed across `47` files / `1,000` tests (`@flowforge/contracts` `14` / `406`; `@flowforge/workflow-core` `7` / `389`; `@flowforge/database` `11` / `134`; `@flowforge/api` `4` / `16`; `@flowforge/worker` `6` / `35`; `@flowforge/web` `5` / `20`).
+  - Double consecutive live integration runs passed against `flowforge_test` + Redis DB `/1`: `@flowforge/database` `8` files / `83` tests, `@flowforge/worker` `3` files / `13` tests (including live PostgreSQL LLM invocation ledger/recovery), `@flowforge/api` `2` files / `8` tests (`104` distinct live tests across `13` files).
+  - Compiled deterministic cross-process API + Worker E2E passed (`PENDING -> COMPLETED`, `checkpointCount: 3`, `eventCount: 8`, `outboxStatus: PROCESSED`).
+  - Opt-in live Gemini E2E guard verified fail-closed (`EXIT 1`: `NOT RUN: Set FLOWFORGE_LIVE_LLM=1`); real cross-process Gemini E2E then passed against `gemini-3.8-flash` (`EXIT 0`: `provider: gemini`, `model: gemini-3.8-flash`, `hasResponseText: true`, `responseLength: 5`, `containsExpectedReady: true`, `usage: { inputTokens: 15, outputTokens: 1, totalTokens: 87 }`, `invocationStatus: COMPLETED`, `checkpointCount: 3`, `eventCount: 11`, `outboxStatus: PROCESSED`) — zero API keys stored or logged.
+  - Real-provider run caught and resolved 3 E2E script details (`getTestRedisUrl` export name, API `AUTH_*` startup env vars, and `maxTokens: 1024` / `LLM_REQUEST_TIMEOUT_MS: 120000` because `gemini-3.8-flash` consumes thinking tokens inside `max_output_tokens`). Also confirmed clean `HTTP 503` handling (`LLM_PROVIDER_FAILED`, `attemptsMade: 1`, no silent retry storm).
+- **Known Limitations**:
+  - Conservative false-unknown window exists if a worker crashes after committing `REQUEST_STARTED` and before sending the HTTP request; client-side `AbortSignal` cannot prove provider-side cancellation.
+  - Thinking models count thought tokens against `max_output_tokens` and `total_tokens` (thought traces and thought-token breakdowns remain hidden by design).
+  - Stateless single-request text generation only (no streaming, tool/function calling, grounding, code execution, MCP tools, multi-turn loops, `CONDITION` branching, or SSE streaming). Interactive Chrome E2E and remote GitHub Actions CI were not run in this pass.
+
 ---
 
 ## 4. Upcoming Work

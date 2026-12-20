@@ -236,20 +236,41 @@ export {
 
 export {
   EXECUTION_EVENT_PAYLOAD_VERSION,
+  LLM_INVOCATION_EVENT_TYPES,
   buildExecutionLifecycleEventPayload,
   buildExecutionLeaseReclaimedEventPayload,
   buildNodeAttemptEventPayload,
   buildApprovalEventPayload,
+  buildLlmInvocationEventPayload,
   appendExecutionEventTx,
   ExecutionEventRepository,
+  type LlmInvocationEventType,
   type AnyExecutionEventType,
   type ExecutionEventListOptions,
   type BuildExecutionLifecycleEventPayloadInput,
   type BuildExecutionLeaseReclaimedEventPayloadInput,
   type BuildNodeAttemptEventPayloadInput,
   type BuildApprovalEventPayloadInput,
+  type BuildLlmInvocationEventPayloadInput,
   type AppendExecutionEventInput,
 } from './execution/execution-events.js';
+
+export {
+  MAX_LLM_PROVIDER_LENGTH,
+  MAX_LLM_MODEL_LENGTH,
+  MAX_LLM_PROVIDER_RESPONSE_ID_LENGTH,
+  SHA256_HEX_PATTERN,
+  LlmInvocationConflictError,
+  type LlmInvocationRecord,
+  type BeginLlmInvocationInput,
+  type RecordLlmInvocationResponseInput,
+  type CompleteLlmInvocationInput,
+  type MarkLlmInvocationOutcomeInput,
+  type LlmInvocationTransitionResult,
+  type LlmInvocationConflictReason,
+} from './llm/llm-invocation-types.js';
+
+export { LlmInvocationRepository } from './llm/llm-invocation.repository.js';
 
 export { ExecutionLifecycleRepository } from './execution/execution-lifecycle.js';
 

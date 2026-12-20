@@ -325,9 +325,10 @@ describe('Phase 3A Deterministic Workflow Runtime (Offline Unit Tests)', () => {
         );
         const outputs = new Map<string, Prisma.JsonValue | null>([['input-1', inputOut]]);
         const resolved: ResolvedNodeInputs = { inputNodeId: 'input-1', completedOutputs: outputs };
+        expect(plan.transformNode).toBeDefined();
         const txOut = txExec.execute(
           createNodeContext(inputVal, 'tx-1'),
-          plan.transformNode.config,
+          plan.transformNode!.config,
           resolved,
         );
         outputs.set('tx-1', txOut);

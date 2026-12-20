@@ -1,4 +1,9 @@
-import type { InputNodeConfig, OutputNodeConfig, TransformNodeConfig } from '@flowforge/contracts';
+import type {
+  InputNodeConfig,
+  LlmNodeConfig,
+  OutputNodeConfig,
+  TransformNodeConfig,
+} from '@flowforge/contracts';
 import type {
   ExecutionDetail,
   ExecutionEventRecord,
@@ -7,9 +12,10 @@ import type {
   Prisma,
 } from '@flowforge/database';
 
-export type SupportedRuntimeNodeType = 'INPUT' | 'TRANSFORM' | 'OUTPUT';
+export type SupportedRuntimeNodeType = 'INPUT' | 'TRANSFORM' | 'LLM' | 'OUTPUT';
 
-export type SupportedNodeConfig = InputNodeConfig | TransformNodeConfig | OutputNodeConfig;
+export type SupportedNodeConfig =
+  InputNodeConfig | TransformNodeConfig | LlmNodeConfig | OutputNodeConfig;
 
 export interface LinearWorkflowNodePlan<
   TType extends SupportedRuntimeNodeType = SupportedRuntimeNodeType,
@@ -22,13 +28,10 @@ export interface LinearWorkflowNodePlan<
 
 export interface LinearWorkflowExecutionPlan {
   readonly inputNode: LinearWorkflowNodePlan<'INPUT', InputNodeConfig>;
-  readonly transformNode: LinearWorkflowNodePlan<'TRANSFORM', TransformNodeConfig>;
+  readonly transformNode?: LinearWorkflowNodePlan<'TRANSFORM', TransformNodeConfig>;
+  readonly llmNode?: LinearWorkflowNodePlan<'LLM', LlmNodeConfig>;
   readonly outputNode: LinearWorkflowNodePlan<'OUTPUT', OutputNodeConfig>;
-  readonly orderedNodes: readonly [
-    LinearWorkflowNodePlan<'INPUT', InputNodeConfig>,
-    LinearWorkflowNodePlan<'TRANSFORM', TransformNodeConfig>,
-    LinearWorkflowNodePlan<'OUTPUT', OutputNodeConfig>,
-  ];
+  readonly orderedNodes: readonly LinearWorkflowNodePlan[];
 }
 
 export interface RuntimeLogger {
@@ -82,12 +85,8 @@ export interface ExecuteWorkflowCompletedResult {
   readonly outcome: 'completed';
   readonly execution: ExecutionDetail;
   readonly workflowVersionId: string;
-  readonly executedNodeIds: readonly [string, string, string];
-  readonly nodeCheckpoints: readonly [
-    NodeExecutionDetail,
-    NodeExecutionDetail,
-    NodeExecutionDetail,
-  ];
+  readonly executedNodeIds: readonly string[];
+  readonly nodeCheckpoints: readonly NodeExecutionDetail[];
   readonly output: Prisma.JsonValue;
   readonly events: readonly ExecutionEventRecord[];
 }

@@ -1,14 +1,22 @@
 import { z } from 'zod';
 import { ReferenceBindingSchema } from '../primitives/value-binding.js';
 
-export const LLM_PROVIDER_MAX_LENGTH = 50;
+export const LLM_SUPPORTED_PROVIDERS = ['gemini'] as const;
 export const LLM_MODEL_MAX_LENGTH = 100;
 export const LLM_PROMPT_LITERAL_MAX_LENGTH = 10000;
 export const LLM_SYSTEM_INSTRUCTION_MAX_LENGTH = 5000;
-export const LLM_TEMPERATURE_MIN = 0;
-export const LLM_TEMPERATURE_MAX = 2;
 export const LLM_MAX_TOKENS_MIN = 1;
-export const LLM_MAX_TOKENS_MAX = 16384;
+export const LLM_MAX_TOKENS_MAX = 8192;
+export const LLM_DEFAULT_MAX_TOKENS = 1024;
+export const LLM_INTERACTION_ID_MAX_LENGTH = 256;
+export const LLM_STATUS_MAX_LENGTH = 64;
+
+/**
+ * Supported LLM provider identifiers for Phase 3D-B.
+ */
+export const LlmProviderSchema = z.enum(LLM_SUPPORTED_PROVIDERS);
+
+export type LlmProvider = z.infer<typeof LlmProviderSchema>;
 
 /**
  * Literal prompt binding strictly requiring a non-empty, non-whitespace-only string.
@@ -44,35 +52,17 @@ export const LlmPromptBindingSchema = z.discriminatedUnion('type', [
 export type LlmPromptBinding = z.infer<typeof LlmPromptBindingSchema>;
 
 /**
- * Approved V1 response format modes for LLM nodes.
- */
-export const LlmResponseFormatSchema = z.enum(['text', 'json']);
-
-export type LlmResponseFormat = z.infer<typeof LlmResponseFormatSchema>;
-
-/**
  * Strict configuration schema for the LLM workflow node.
- * Provider-agnostic, with zero hardcoded vendor enums or embedded credentials.
+ *
+ * SECURITY BOUNDARIES:
+ * - Only approved provider literals (`gemini`) are accepted.
+ * - Actual model ID (`GEMINI_MODEL`) and credentials (`GEMINI_API_KEY`) come exclusively
+ *   from worker server-side environment configuration and are rejected here via `.strict()`.
+ * - System instruction and user prompt binding remain separate fields.
  */
 export const LlmNodeConfigSchema = z
   .object({
-    provider: z
-      .string()
-      .min(1, 'Provider must not be empty')
-      .max(
-        LLM_PROVIDER_MAX_LENGTH,
-        `Provider must not exceed ${LLM_PROVIDER_MAX_LENGTH} characters`,
-      )
-      .refine((val) => val.trim().length > 0, {
-        message: 'Provider must not be whitespace-only',
-      }),
-    model: z
-      .string()
-      .min(1, 'Model must not be empty')
-      .max(LLM_MODEL_MAX_LENGTH, `Model must not exceed ${LLM_MODEL_MAX_LENGTH} characters`)
-      .refine((val) => val.trim().length > 0, {
-        message: 'Model must not be whitespace-only',
-      }),
+    provider: LlmProviderSchema,
     prompt: LlmPromptBindingSchema,
     systemInstruction: z
       .string()
@@ -85,28 +75,16 @@ export const LlmNodeConfigSchema = z
         message: 'System instruction must not be whitespace-only',
       })
       .optional(),
-    temperature: z
-      .number()
-      .finite({ message: 'Temperature must be a finite number' })
-      .min(LLM_TEMPERATURE_MIN, `Temperature must be at least ${LLM_TEMPERATURE_MIN}`)
-      .max(LLM_TEMPERATURE_MAX, `Temperature must not exceed ${LLM_TEMPERATURE_MAX}`)
-      .optional(),
     maxTokens: z
       .number()
       .int({ message: 'Max tokens must be an integer' })
       .min(LLM_MAX_TOKENS_MIN, `Max tokens must be at least ${LLM_MAX_TOKENS_MIN}`)
       .max(LLM_MAX_TOKENS_MAX, `Max tokens must not exceed ${LLM_MAX_TOKENS_MAX}`)
       .optional(),
-    responseFormat: LlmResponseFormatSchema.optional(),
   })
   .strict()
   .superRefine((data, ctx) => {
-    const optionalKeys = [
-      'systemInstruction',
-      'temperature',
-      'maxTokens',
-      'responseFormat',
-    ] as const;
+    const optionalKeys = ['systemInstruction', 'maxTokens'] as const;
     for (const key of optionalKeys) {
       if (key in data && data[key] === undefined) {
         ctx.addIssue({
@@ -119,3 +97,35 @@ export const LlmNodeConfigSchema = z
   });
 
 export type LlmNodeConfig = z.infer<typeof LlmNodeConfigSchema>;
+
+/**
+ * Normalized optional token counts returned directly by the provider SDK.
+ * Unavailable fields are omitted rather than fabricated.
+ */
+export const LlmTokenUsageSchema = z
+  .object({
+    inputTokens: z.number().int().nonnegative().optional(),
+    outputTokens: z.number().int().nonnegative().optional(),
+    totalTokens: z.number().int().nonnegative().optional(),
+  })
+  .strict();
+
+export type LlmTokenUsage = z.infer<typeof LlmTokenUsageSchema>;
+
+/**
+ * Normalized durable result persisted for an LLM node invocation.
+ * Contains only the generated answer text and returned provider metadata
+ * (never model thought traces, API keys, or duplicated prompts).
+ */
+export const LlmInvocationResultSchema = z
+  .object({
+    text: z.string().min(1),
+    provider: LlmProviderSchema,
+    model: z.string().min(1).max(LLM_MODEL_MAX_LENGTH),
+    interactionId: z.string().min(1).max(LLM_INTERACTION_ID_MAX_LENGTH).optional(),
+    status: z.string().min(1).max(LLM_STATUS_MAX_LENGTH).optional(),
+    usage: LlmTokenUsageSchema.optional(),
+  })
+  .strict();
+
+export type LlmInvocationResult = z.infer<typeof LlmInvocationResultSchema>;
