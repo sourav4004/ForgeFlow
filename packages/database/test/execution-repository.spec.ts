@@ -25,10 +25,49 @@ import {
   ValidationFailedError,
   validateExecutionTriggerType,
   validateIdempotencyKey,
+  WorkflowRuntimeUnsupportedError,
   WorkspaceRole,
   type CreateExecutionRequestInput,
   type PrismaClient,
 } from '../src/index.js';
+
+const VALID_LINEAR_DEFINITION = {
+  nodes: [
+    {
+      id: 'input-1',
+      type: 'INPUT',
+      position: { x: 0, y: 0 },
+      config: { fields: [{ name: 'hello', type: 'string', required: false }] },
+    },
+    {
+      id: 'tx-1',
+      type: 'TRANSFORM',
+      position: { x: 200, y: 0 },
+      config: {
+        rules: [
+          { operation: 'json_set', targetKey: 'ok', value: { type: 'literal', value: true } },
+        ],
+      },
+    },
+    {
+      id: 'output-1',
+      type: 'OUTPUT',
+      position: { x: 400, y: 0 },
+      config: {
+        payloadMapping: {
+          ok: {
+            type: 'reference',
+            reference: { source: 'node_output', nodeId: 'tx-1', path: ['ok'] },
+          },
+        },
+      },
+    },
+  ],
+  edges: [
+    { id: 'e1', source: 'input-1', target: 'tx-1' },
+    { id: 'e2', source: 'tx-1', target: 'output-1' },
+  ],
+};
 
 function createPrismaKnownError(
   code: string,
@@ -463,7 +502,11 @@ describe('ExecutionRepository (mocked unit behavior)', () => {
     const txConflict = {
       workspaceMember: { findUnique: vi.fn().mockResolvedValue({ role: WorkspaceRole.OWNER }) },
       workflowVersion: {
-        findFirst: vi.fn().mockResolvedValue({ id: 'ver-1', workflowId: 'wf-1' }),
+        findFirst: vi.fn().mockResolvedValue({
+          id: 'ver-1',
+          workflowId: 'wf-1',
+          definition: VALID_LINEAR_DEFINITION,
+        }),
       },
       outboxEvent: {
         findUnique: vi.fn().mockResolvedValue(null),
@@ -561,7 +604,11 @@ describe('ExecutionRepository (mocked unit behavior)', () => {
     const txUnstructuredConflict = {
       workspaceMember: { findUnique: vi.fn().mockResolvedValue({ role: WorkspaceRole.OWNER }) },
       workflowVersion: {
-        findFirst: vi.fn().mockResolvedValue({ id: 'ver-1', workflowId: 'wf-1' }),
+        findFirst: vi.fn().mockResolvedValue({
+          id: 'ver-1',
+          workflowId: 'wf-1',
+          definition: VALID_LINEAR_DEFINITION,
+        }),
       },
       outboxEvent: {
         findUnique: vi.fn().mockResolvedValue(null),
@@ -660,7 +707,11 @@ describe('ExecutionRepository (mocked unit behavior)', () => {
     const txUnrelated = {
       workspaceMember: { findUnique: vi.fn().mockResolvedValue({ role: WorkspaceRole.OWNER }) },
       workflowVersion: {
-        findFirst: vi.fn().mockResolvedValue({ id: 'ver-1', workflowId: 'wf-1' }),
+        findFirst: vi.fn().mockResolvedValue({
+          id: 'ver-1',
+          workflowId: 'wf-1',
+          definition: VALID_LINEAR_DEFINITION,
+        }),
       },
       outboxEvent: {
         findUnique: vi.fn().mockResolvedValue(null),
@@ -674,7 +725,11 @@ describe('ExecutionRepository (mocked unit behavior)', () => {
     const txInfra = {
       workspaceMember: { findUnique: vi.fn().mockResolvedValue({ role: WorkspaceRole.OWNER }) },
       workflowVersion: {
-        findFirst: vi.fn().mockResolvedValue({ id: 'ver-1', workflowId: 'wf-1' }),
+        findFirst: vi.fn().mockResolvedValue({
+          id: 'ver-1',
+          workflowId: 'wf-1',
+          definition: VALID_LINEAR_DEFINITION,
+        }),
       },
       outboxEvent: {
         findUnique: vi.fn().mockResolvedValue(null),
@@ -713,13 +768,131 @@ describe('ExecutionRepository (mocked unit behavior)', () => {
     expect(transactionMock).toHaveBeenCalledTimes(2);
   });
 
+  it('rejects new execution requests for unsupported workflow versions without inserting Execution or OutboxEvent, while still allowing matching idempotent replay', async () => {
+    const unsupportedDefinition = {
+      nodes: [
+        {
+          id: 'input-1',
+          type: 'INPUT',
+          position: { x: 0, y: 0 },
+          config: { fields: [{ name: 'topic', type: 'string', required: true }] },
+        },
+        {
+          id: 'output-1',
+          type: 'OUTPUT',
+          position: { x: 300, y: 0 },
+          config: { payloadMapping: { summary: { type: 'literal', value: 'x' } } },
+        },
+      ],
+      edges: [{ id: 'e1', source: 'input-1', target: 'output-1' }],
+    };
+
+    const executionCreate = vi.fn();
+    const outboxCreate = vi.fn();
+    const txReject = {
+      workspaceMember: { findUnique: vi.fn().mockResolvedValue({ role: WorkspaceRole.OWNER }) },
+      workflowVersion: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: 'ver-1',
+          workflowId: 'wf-1',
+          definition: unsupportedDefinition,
+        }),
+      },
+      outboxEvent: { findUnique: vi.fn().mockResolvedValue(null), create: outboxCreate },
+      execution: { create: executionCreate },
+    };
+
+    const repoReject = new ExecutionRepository({
+      $transaction: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) => cb(txReject)),
+    } as unknown as PrismaClient);
+
+    await expect(
+      repoReject.createExecutionRequest(actor, {
+        workflowId: 'wf-1',
+        workflowVersionId: 'ver-1',
+        input: { topic: 'hello' },
+        idempotencyKey: 'unsupported-new-key',
+      }),
+    ).rejects.toThrow(WorkflowRuntimeUnsupportedError);
+    expect(executionCreate).not.toHaveBeenCalled();
+    expect(outboxCreate).not.toHaveBeenCalled();
+
+    const fingerprint = computeExecutionRequestFingerprint({
+      actorUserId: actor.actorUserId,
+      workspaceId: actor.workspaceId,
+      workflowId: 'wf-1',
+      workflowVersionId: 'ver-1',
+      triggerType: 'MANUAL',
+      inputDescriptor: { present: false },
+    });
+    const txReplay = {
+      workspaceMember: { findUnique: vi.fn().mockResolvedValue({ role: WorkspaceRole.OWNER }) },
+      workflowVersion: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: 'ver-1',
+          workflowId: 'wf-1',
+          definition: unsupportedDefinition,
+        }),
+      },
+      outboxEvent: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: 'outbox-legacy',
+          aggregateType: EXECUTION_AGGREGATE_TYPE,
+          aggregateId: 'exec-legacy',
+          eventType: EXECUTION_REQUESTED_EVENT_TYPE,
+          payload: {
+            schemaVersion: EXECUTION_REQUESTED_PAYLOAD_VERSION,
+            executionId: 'exec-legacy',
+            workspaceId: actor.workspaceId,
+            workflowId: 'wf-1',
+            workflowVersionId: 'ver-1',
+            triggerType: 'MANUAL',
+            requestedByUserId: actor.actorUserId,
+            requestFingerprint: fingerprint,
+          },
+        }),
+      },
+      execution: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: 'exec-legacy',
+          workspaceId: actor.workspaceId,
+          workflowId: 'wf-1',
+          workflowVersionId: 'ver-1',
+          status: ExecutionStatus.COMPLETED,
+          triggerType: 'MANUAL',
+          input: null,
+          output: { ok: true },
+          error: null,
+          startedAt: new Date(),
+          completedAt: new Date(),
+          createdAt: new Date(),
+        }),
+      },
+    };
+    const repoReplay = new ExecutionRepository({
+      $transaction: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) => cb(txReplay)),
+    } as unknown as PrismaClient);
+
+    const replayed = await repoReplay.createExecutionRequest(actor, {
+      workflowId: 'wf-1',
+      workflowVersionId: 'ver-1',
+      idempotencyKey: 'legacy-replay-key',
+    });
+    expect(replayed.status).toBe('reused_existing');
+    expect(replayed.execution.status).toBe(ExecutionStatus.COMPLETED);
+  });
+
   it('rejects P2002 recovery with ConflictError on fingerprint mismatch and AccessDeniedError if membership was revoked', async () => {
     const p2002 = createPrismaKnownError('P2002', { target: ['idempotencyKey'] });
 
     const txConflict = {
       workspaceMember: { findUnique: vi.fn().mockResolvedValue({ role: WorkspaceRole.ADMIN }) },
       workflowVersion: {
-        findFirst: vi.fn().mockResolvedValue({ id: 'ver-1', workflowId: 'wf-1' }),
+        findFirst: vi.fn().mockResolvedValue({
+          id: 'ver-1',
+          workflowId: 'wf-1',
+          definition: VALID_LINEAR_DEFINITION,
+        }),
       },
       outboxEvent: {
         findUnique: vi.fn().mockResolvedValue(null),

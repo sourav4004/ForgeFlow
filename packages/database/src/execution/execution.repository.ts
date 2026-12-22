@@ -1,3 +1,4 @@
+import { validateWorkflowRuntimeCompatibility } from '@flowforge/workflow-core';
 import { ExecutionStatus, Prisma, type PrismaClient } from '../client.js';
 import {
   assertValidResourceId,
@@ -11,6 +12,7 @@ import {
   mapPrismaRepositoryError,
   ResourceNotFoundError,
   ValidationFailedError,
+  WorkflowRuntimeUnsupportedError,
 } from '../errors/repository-errors.js';
 import {
   EXECUTION_AGGREGATE_TYPE,
@@ -169,6 +171,7 @@ export class ExecutionRepository {
           select: {
             id: true,
             workflowId: true,
+            definition: true,
           },
         });
 
@@ -183,6 +186,24 @@ export class ExecutionRepository {
 
         if (existingOutbox) {
           return this.resolveIdempotentOutboxMatch(tx, existingOutbox, expectedContext);
+        }
+
+        // Validate runtime compatibility strictly on NEW execution requests after auth,
+        // tenant-scoped version lookup, and idempotent replay checks so existing keys still
+        // replay cleanly even if supported runtime shapes later evolve.
+        const compatibility = validateWorkflowRuntimeCompatibility(version.definition);
+        if (compatibility.status === 'incompatible') {
+          const primaryMessage =
+            compatibility.issues[0]?.message ??
+            'Published workflow version is not compatible with the current execution runtime.';
+          throw new WorkflowRuntimeUnsupportedError(
+            primaryMessage,
+            compatibility.issues.map((issue) => ({
+              code: issue.code,
+              path: issue.path,
+              message: issue.message,
+            })),
+          );
         }
 
         const execution = await tx.execution.create({

@@ -81,7 +81,7 @@ describe('Phase 3D-B LLM Workflow Editor & Execution Result Views', () => {
     );
 
     expect(screen.getByRole('button', { name: '+ LLM' })).toBeInTheDocument();
-    expect(screen.getByText('Linear Runtime Ready')).toBeInTheDocument();
+    expect(screen.getByText('Runtime Compatible')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('canvas-node-llm-1'));
     expect(screen.getByLabelText('Provider')).toHaveValue('gemini');

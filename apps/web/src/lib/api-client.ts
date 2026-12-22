@@ -82,9 +82,11 @@ async function parseErrorResponse(response: Response): Promise<ApiClientError> {
     const raw = (await response.json()) as Record<string, unknown>;
     const statusCode = typeof raw['statusCode'] === 'number' ? raw['statusCode'] : response.status;
     const errorName = typeof raw['error'] === 'string' ? raw['error'] : 'Request Error';
+    const errorCode =
+      typeof raw['code'] === 'string' && raw['code'].length > 0 ? raw['code'] : undefined;
     const message = typeof raw['message'] === 'string' ? raw['message'] : fallbackMessage;
     const issues = parseIssues(raw['issues']);
-    return new ApiClientError(statusCode, errorName, message, issues);
+    return new ApiClientError(statusCode, errorName, message, issues, errorCode);
   } catch {
     return new ApiClientError(response.status, 'Request Error', fallbackMessage);
   }

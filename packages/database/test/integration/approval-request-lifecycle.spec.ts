@@ -7,13 +7,16 @@ import {
   ApprovalRepository,
   ApprovalStatus,
   assertTestDatabaseUrl,
+  computeExecutionRequestFingerprint,
   createPrismaClient,
+  deriveNamespacedOutboxIdempotencyKey,
   EXECUTION_AGGREGATE_TYPE,
   ExecutionEventRepository,
   ExecutionLifecycleRepository,
   ExecutionRepository,
   ExecutionStatus,
   getTestDatabaseUrl,
+  insertExecutionRequestedOutboxEvent,
   NodeExecutionConflictError,
   NodeExecutionRepository,
   NodeExecutionStatus,
@@ -115,20 +118,67 @@ describe('ApprovalRequest Lifecycle, Authorization, Concurrency & History (Live 
   let workflowBId: string;
   let versionB1Id: string;
 
+  async function insertLegacyExecutionWithOutbox(params: {
+    readonly actorUserId: string;
+    readonly workspaceId: string;
+    readonly workflowId: string;
+    readonly workflowVersionId: string;
+    readonly input: Record<string, unknown>;
+    readonly idempotencyKey: string;
+  }) {
+    const namespacedKey = deriveNamespacedOutboxIdempotencyKey(
+      params.workspaceId,
+      params.idempotencyKey,
+    );
+    const fingerprint = computeExecutionRequestFingerprint({
+      actorUserId: params.actorUserId,
+      workspaceId: params.workspaceId,
+      workflowId: params.workflowId,
+      workflowVersionId: params.workflowVersionId,
+      triggerType: 'MANUAL',
+      inputDescriptor: { present: true, canonicalJson: JSON.stringify(params.input) },
+    });
+    return client.$transaction(async (tx) => {
+      const execution = await tx.execution.create({
+        data: {
+          workspaceId: params.workspaceId,
+          workflowId: params.workflowId,
+          workflowVersionId: params.workflowVersionId,
+          status: ExecutionStatus.PENDING,
+          triggerType: 'MANUAL',
+          input: params.input as never,
+          startedAt: null,
+          completedAt: null,
+        },
+      });
+      const outboxEvent = await insertExecutionRequestedOutboxEvent(tx, {
+        executionId: execution.id,
+        workspaceId: params.workspaceId,
+        workflowId: params.workflowId,
+        workflowVersionId: params.workflowVersionId,
+        triggerType: 'MANUAL',
+        requestedByUserId: params.actorUserId,
+        requestFingerprint: fingerprint,
+        idempotencyKey: namespacedKey,
+        nextRetryAt: execution.createdAt,
+      });
+      return { execution, outboxEventId: outboxEvent.id };
+    });
+  }
+
   async function createStartedApprovalExecution(
     tag: string,
     nodeId = 'appr-1',
     versionId: string = versionA1Id,
   ) {
-    const req = await executionRepo.createExecutionRequest(
-      { actorUserId: userOwnerAId, workspaceId: workspaceAId },
-      {
-        workflowId: workflowAId,
-        workflowVersionId: versionId,
-        input: { prUrl: `https://github.com/flowforge/repo/pull/${tag}` },
-        idempotencyKey: `c4c-${tag}-${runSuffix}`,
-      },
-    );
+    const req = await insertLegacyExecutionWithOutbox({
+      actorUserId: userOwnerAId,
+      workspaceId: workspaceAId,
+      workflowId: workflowAId,
+      workflowVersionId: versionId,
+      input: { prUrl: `https://github.com/flowforge/repo/pull/${tag}` },
+      idempotencyKey: `c4c-${tag}-${runSuffix}`,
+    });
     createdOutboxIds.add(req.outboxEventId);
 
     const execRuntime = { workerId: 'c4c-exec-worker' };
@@ -432,15 +482,14 @@ describe('ApprovalRequest Lifecycle, Authorization, Concurrency & History (Live 
       expect((nonApprovalErr as ApprovalConflictError).reason).toBe('UNSUPPORTED_APPROVAL_GATE');
 
       // 9. PENDING parent execution and terminal/failed NodeExecution are rejected
-      const pendingReq = await executionRepo.createExecutionRequest(
-        { actorUserId: userOwnerAId, workspaceId: workspaceAId },
-        {
-          workflowId: workflowAId,
-          workflowVersionId: versionA1Id,
-          input: { prUrl: 'pending' },
-          idempotencyKey: `c4c-pending-${runSuffix}`,
-        },
-      );
+      const pendingReq = await insertLegacyExecutionWithOutbox({
+        actorUserId: userOwnerAId,
+        workspaceId: workspaceAId,
+        workflowId: workflowAId,
+        workflowVersionId: versionA1Id,
+        input: { prUrl: 'pending' },
+        idempotencyKey: `c4c-pending-${runSuffix}`,
+      });
       createdOutboxIds.add(pendingReq.outboxEventId);
       const pendingParentErr = await approvalRepo
         .createApprovalRequest(runtime, {
@@ -1003,15 +1052,14 @@ describe('ApprovalRequest Lifecycle, Authorization, Concurrency & History (Live 
       const { req: reqA1 } = await createStartedApprovalExecution('reads-1');
       const { req: reqA2 } = await createStartedApprovalExecution('reads-2');
 
-      const reqB = await executionRepo.createExecutionRequest(
-        { actorUserId: userOwnerBId, workspaceId: workspaceBId },
-        {
-          workflowId: workflowBId,
-          workflowVersionId: versionB1Id,
-          input: { prUrl: 'https://github.com/org/repo/pull/999' },
-          idempotencyKey: `c4c-reads-b-${runSuffix}`,
-        },
-      );
+      const reqB = await insertLegacyExecutionWithOutbox({
+        actorUserId: userOwnerBId,
+        workspaceId: workspaceBId,
+        workflowId: workflowBId,
+        workflowVersionId: versionB1Id,
+        input: { prUrl: 'https://github.com/org/repo/pull/999' },
+        idempotencyKey: `c4c-reads-b-${runSuffix}`,
+      });
       createdOutboxIds.add(reqB.outboxEventId);
       const startedB = await lifecycleRepo.startExecution(runtime, {
         executionId: reqB.execution.id,

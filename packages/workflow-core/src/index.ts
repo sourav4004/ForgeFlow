@@ -80,3 +80,16 @@ export {
   type WorkflowSemanticBlockingIssue,
   type WorkflowStructuralIssue,
 } from './publish-readiness.js';
+
+export {
+  LINEAR_RUNTIME_PROFILE,
+  SUPPORTED_LINEAR_RUNTIME_NODE_TYPES,
+  SUPPORTED_LINEAR_RUNTIME_SHAPES,
+  formatSupportedRuntimeShapes,
+  validateWorkflowRuntimeCompatibility,
+  type WorkflowRuntimeCompatibilityIssue,
+  type WorkflowRuntimeCompatibilityIssueCode,
+  type WorkflowRuntimeCompatibilityResult,
+  type WorkflowRuntimeCompatibleResult,
+  type WorkflowRuntimeIncompatibleResult,
+} from './runtime-compatibility.js';

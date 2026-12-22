@@ -9,8 +9,10 @@ import {
 } from '@flowforge/contracts';
 import {
   validateWorkflowPublishReadiness,
+  validateWorkflowRuntimeCompatibility,
   type WorkflowPublishReadinessAdvisory,
   type WorkflowPublishReadinessBlockingIssue,
+  type WorkflowRuntimeCompatibilityResult,
 } from '@flowforge/workflow-core';
 
 export const PHASE_3C_NODE_TYPES = ['INPUT', 'TRANSFORM', 'LLM', 'OUTPUT'] as const;
@@ -30,6 +32,7 @@ export interface DraftValidationSummary {
   readonly blockingIssues: readonly WorkflowPublishReadinessBlockingIssue[];
   readonly advisories: readonly WorkflowPublishReadinessAdvisory[];
   readonly topologicalNodeIds: readonly string[];
+  readonly runtimeCompatibility: WorkflowRuntimeCompatibilityResult | null;
   readonly phase3ALinearCompatible: boolean;
 }
 
@@ -211,7 +214,7 @@ export function removeEdgeFromGraph(graph: WorkflowGraph, edgeId: string): Workf
 
 /**
  * Evaluates structural WorkflowGraphSchema validity, static Phase 2B publish-readiness,
- * and Phase 3A deterministic linear runner compatibility (`INPUT -> TRANSFORM -> OUTPUT`).
+ * and shared `@flowforge/workflow-core` runtime compatibility.
  */
 export function analyzeDraftValidation(graph: WorkflowGraph | null): DraftValidationSummary {
   if (graph === null) {
@@ -223,6 +226,7 @@ export function analyzeDraftValidation(graph: WorkflowGraph | null): DraftValida
       blockingIssues: [],
       advisories: [],
       topologicalNodeIds: [],
+      runtimeCompatibility: null,
       phase3ALinearCompatible: false,
     };
   }
@@ -239,6 +243,7 @@ export function analyzeDraftValidation(graph: WorkflowGraph | null): DraftValida
       blockingIssues: [],
       advisories: [],
       topologicalNodeIds: [],
+      runtimeCompatibility: null,
       phase3ALinearCompatible: false,
     };
   }
@@ -253,34 +258,13 @@ export function analyzeDraftValidation(graph: WorkflowGraph | null): DraftValida
       blockingIssues: readiness.blockingIssues,
       advisories: [],
       topologicalNodeIds: [],
+      runtimeCompatibility: null,
       phase3ALinearCompatible: false,
     };
   }
 
-  const nodesById = new Map(parsed.data.nodes.map((node) => [node.id, node] as const));
-  const topo = readiness.topologicalNodeIds;
-  const shape = topo.map((id) => nodesById.get(id)?.type ?? '');
-  const supportedLinearShapes: readonly (readonly string[])[] = [
-    ['INPUT', 'TRANSFORM', 'OUTPUT'],
-    ['INPUT', 'LLM', 'OUTPUT'],
-    ['INPUT', 'TRANSFORM', 'LLM', 'OUTPUT'],
-  ];
-  const matchesShape = supportedLinearShapes.some(
-    (expected) => expected.length === shape.length && expected.every((t, i) => shape[i] === t),
-  );
-  const hasLinearEdges =
-    matchesShape &&
-    parsed.data.edges.length === topo.length - 1 &&
-    topo.slice(0, -1).every((srcId, i) => {
-      const targetId = topo[i + 1];
-      return (
-        targetId !== undefined &&
-        parsed.data.edges.some(
-          (e) => e.source === srcId && e.target === targetId && !e.conditionOutcome,
-        )
-      );
-    });
-  const phase3ALinearCompatible = hasLinearEdges;
+  const runtimeCompatibility = validateWorkflowRuntimeCompatibility(parsed.data);
+  const phase3ALinearCompatible = runtimeCompatibility.status === 'compatible';
 
   return {
     isNullDraft: false,
@@ -290,6 +274,7 @@ export function analyzeDraftValidation(graph: WorkflowGraph | null): DraftValida
     blockingIssues: [],
     advisories: readiness.advisories,
     topologicalNodeIds: readiness.topologicalNodeIds,
+    runtimeCompatibility,
     phase3ALinearCompatible,
   };
 }

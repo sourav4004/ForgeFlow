@@ -67,6 +67,11 @@ export interface FailExecutionInput {
   readonly error: ExecutionFailureInput | string | Error;
 }
 
+export interface RejectPendingExecutionPreflightInput {
+  readonly executionId: string;
+  readonly error: ExecutionFailureInput | string | Error;
+}
+
 export interface ReclaimExecutionLeaseInput {
   readonly executionId: string;
   readonly leaseDurationMs?: number;

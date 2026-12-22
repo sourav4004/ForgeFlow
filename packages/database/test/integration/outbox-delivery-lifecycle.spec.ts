@@ -32,17 +32,37 @@ function createPublishReadyGraph(outputLiteral: string): WorkflowGraph {
         },
       },
       {
+        id: 'tx-1',
+        type: 'TRANSFORM',
+        position: { x: 150, y: 0 },
+        config: {
+          rules: [
+            {
+              operation: 'json_set',
+              targetKey: 'summary',
+              value: { type: 'literal', value: outputLiteral },
+            },
+          ],
+        },
+      },
+      {
         id: 'output-1',
         type: 'OUTPUT',
         position: { x: 300, y: 0 },
         config: {
           payloadMapping: {
-            summary: { type: 'literal', value: outputLiteral },
+            summary: {
+              type: 'reference',
+              reference: { source: 'node_output', nodeId: 'tx-1', path: ['summary'] },
+            },
           },
         },
       },
     ],
-    edges: [{ id: 'edge-1', source: 'input-1', target: 'output-1' }],
+    edges: [
+      { id: 'edge-1', source: 'input-1', target: 'tx-1' },
+      { id: 'edge-2', source: 'tx-1', target: 'output-1' },
+    ],
   };
 }
 

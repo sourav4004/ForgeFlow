@@ -113,8 +113,8 @@ describe('Phase 3C Graph Operations & Workflow Editor', () => {
     expect(screen.getByTestId('canvas-node-transform-1')).toBeInTheDocument();
     expect(screen.getByTestId('canvas-node-output-1')).toBeInTheDocument();
 
-    // Missing edges -> needs completion before publish
-    expect(screen.getByText('Needs Completion Before Publish')).toBeInTheDocument();
+    // Missing edges -> invalid draft
+    expect(screen.getByText('Invalid Draft')).toBeInTheDocument();
 
     // Select INPUT node and connect it to TRANSFORM via Node Inspector
     await user.click(screen.getByTestId('canvas-node-input-1'));
@@ -132,9 +132,9 @@ describe('Phase 3C Graph Operations & Workflow Editor', () => {
     await user.click(screen.getByRole('button', { name: 'Connect' }));
     await user.selectOptions(screen.getByLabelText('Operation'), 'math_op');
 
-    // Graph should now be publish-ready & Phase 3A linear compatible
+    // Graph should now be publish-ready & runtime compatible
     expect(await screen.findByText('Publish Ready')).toBeInTheDocument();
-    expect(screen.getByText('Linear Runtime Ready')).toBeInTheDocument();
+    expect(screen.getByText('Runtime Compatible')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Save Draft' }));
     await waitFor(() => {

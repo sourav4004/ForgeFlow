@@ -1,7 +1,12 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { extractErrorIssues, extractErrorMessage, type ApiValidationIssue } from '../lib/errors';
+import {
+  ApiClientError,
+  extractErrorIssues,
+  extractErrorMessage,
+  type ApiValidationIssue,
+} from '../lib/errors';
 
 export type BadgeTone = 'neutral' | 'accent' | 'success' | 'warning' | 'danger';
 
@@ -53,6 +58,7 @@ export function ErrorAlert({
 
   const message =
     typeof error === 'string' ? error : extractErrorMessage(error, 'An unexpected error occurred.');
+  const errorCode = error instanceof ApiClientError ? error.code : undefined;
   const issues: readonly ApiValidationIssue[] =
     typeof error === 'string' ? [] : extractErrorIssues(error);
 
@@ -69,6 +75,11 @@ export function ErrorAlert({
         <div>
           {title ? (
             <strong style={{ display: 'block', marginBottom: '0.2rem' }}>{title}</strong>
+          ) : null}
+          {errorCode ? (
+            <code className="ff-mono" style={{ marginRight: '0.45rem', fontSize: '0.78rem' }}>
+              [{errorCode}]
+            </code>
           ) : null}
           <span>{message}</span>
         </div>

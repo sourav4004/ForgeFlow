@@ -9,6 +9,7 @@ export interface ApiValidationIssue {
 export class ApiClientError extends Error {
   public readonly statusCode: number;
   public readonly error: string;
+  public readonly code?: string | undefined;
   public readonly issues: readonly ApiValidationIssue[];
 
   constructor(
@@ -16,11 +17,13 @@ export class ApiClientError extends Error {
     error: string,
     message: string,
     issues: readonly ApiValidationIssue[] = [],
+    code?: string,
   ) {
     super(message);
     this.name = 'ApiClientError';
     this.statusCode = statusCode;
     this.error = error;
+    this.code = code;
     this.issues = issues;
   }
 }

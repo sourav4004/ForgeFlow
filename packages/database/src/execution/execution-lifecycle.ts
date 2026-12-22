@@ -26,6 +26,7 @@ import {
   type ExecutionTransitionResult,
   type FailExecutionInput,
   type ReclaimExecutionLeaseInput,
+  type RejectPendingExecutionPreflightInput,
   type RenewExecutionLeaseInput,
   type StartExecutionInput,
   type TrustedExecutionRuntimeContext,
@@ -194,6 +195,124 @@ export class ExecutionLifecycleRepository {
       }),
       { expectedLeaseOwner: validRuntime.workerId, expectedLeaseToken },
     );
+  }
+
+  /**
+   * Narrowly controlled atomic `PENDING -> FAILED` transition for deterministic worker preflight
+   * incompatibility rejections (for example, legacy/pre-existing unsupported executions).
+   *
+   * Never weakens `PERMITTED_EXECUTION_TRANSITIONS[PENDING]` broadly, never starts a node,
+   * never executes external providers, and refuses to overwrite active or terminal executions.
+   */
+  public async rejectPendingExecutionPreflight(
+    runtime: TrustedExecutionRuntimeContext,
+    input: RejectPendingExecutionPreflightInput,
+  ): Promise<ExecutionTransitionResult> {
+    const validRuntime = validateExecutionRuntimeContext(runtime);
+    assertInputObject(input);
+    const executionId = assertValidResourceId(input.executionId, 'executionId');
+    const parsedFailure = parseAndSanitizeExecutionError(input.error);
+
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const lockedRows = await tx.$queryRaw<LockedExecutionRow[]>(Prisma.sql`
+          SELECT
+            "id",
+            "workspaceId",
+            "workflowId",
+            "workflowVersionId",
+            "status",
+            "triggerType",
+            "leaseOwner",
+            "leaseToken",
+            "leaseExpiresAt",
+            ("leaseExpiresAt" IS NOT NULL AND "leaseExpiresAt" > NOW()) AS "isLeaseActive",
+            NOW() AS "dbNow"
+          FROM "Execution"
+          WHERE "id" = ${executionId}
+          FOR UPDATE
+        `);
+
+        const row = lockedRows[0];
+        if (!row) {
+          throw new ResourceNotFoundError('Execution was not found.');
+        }
+
+        if (row.status !== ExecutionStatus.PENDING) {
+          if (
+            row.status === ExecutionStatus.COMPLETED ||
+            row.status === ExecutionStatus.FAILED ||
+            row.status === ExecutionStatus.CANCELLED
+          ) {
+            throw new ExecutionTransitionConflictError(
+              'ALREADY_TERMINAL',
+              row.status,
+              ExecutionStatus.FAILED,
+              `Execution is already in terminal status ${row.status} and cannot be rejected in preflight.`,
+            );
+          }
+
+          if (row.status === ExecutionStatus.RUNNING) {
+            throw new ExecutionTransitionConflictError(
+              'ALREADY_RUNNING',
+              row.status,
+              ExecutionStatus.FAILED,
+              'Execution is already RUNNING and cannot be rejected via PENDING preflight transition.',
+            );
+          }
+
+          throw new ExecutionTransitionConflictError(
+            'DEFERRED_STATE',
+            row.status,
+            ExecutionStatus.FAILED,
+            `Execution in status ${row.status} cannot be rejected via PENDING preflight transition.`,
+          );
+        }
+
+        const dbNow = row.dbNow instanceof Date ? row.dbNow : new Date(row.dbNow);
+
+        const updatedExecution = await tx.execution.update({
+          where: {
+            id: row.id,
+            status: ExecutionStatus.PENDING,
+          },
+          data: {
+            status: ExecutionStatus.FAILED,
+            startedAt: null,
+            completedAt: dbNow,
+            error: parsedFailure.persistenceValue,
+            leaseOwner: null,
+            leaseToken: null,
+            leaseExpiresAt: null,
+          },
+          select: EXECUTION_LIFECYCLE_DETAIL_SELECT,
+        });
+
+        const event = await appendExecutionEventTx(tx, {
+          executionId: row.id,
+          type: 'EXECUTION_FAILED',
+          payload: buildExecutionLifecycleEventPayload({
+            workerId: validRuntime.workerId,
+            fromStatus: ExecutionStatus.PENDING,
+            toStatus: ExecutionStatus.FAILED,
+            workflowId: row.workflowId,
+            workflowVersionId: row.workflowVersionId,
+            rejectionPhase: 'preflight',
+            error: parsedFailure.summary,
+          }),
+        });
+
+        return {
+          execution: updatedExecution,
+          event,
+        };
+      });
+    } catch (error) {
+      throw mapPrismaRepositoryError(error, {
+        conflictMessage: 'Preflight execution rejection conflicted concurrently.',
+        notFoundMessage: 'Execution was not found.',
+      });
+    }
   }
 
   /**

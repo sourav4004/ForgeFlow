@@ -7,11 +7,55 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { ApiConfigService } from '../../config/api-config.js';
-import { extractRefreshTokenFromRequest } from '../auth-cookie.utils.js';
+
+function parseStrictHttpOrigin(rawValue: string): string | null {
+  if (rawValue.length === 0 || rawValue === 'null' || rawValue.trim() !== rawValue) {
+    return null;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawValue);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return null;
+  }
+  if (parsed.origin !== rawValue) {
+    return null;
+  }
+  return parsed.origin;
+}
+
+function parseStrictRefererOrigin(rawValue: string): string | null {
+  if (rawValue.length === 0 || rawValue.trim() !== rawValue) {
+    return null;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawValue);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return null;
+  }
+  return parsed.origin === 'null' ? null : parsed.origin;
+}
 
 /**
- * Validates `Origin` (or fallback `Referer` origin) against configured `AUTH_TRUSTED_ORIGINS`
- * for cookie-authenticated state-changing endpoints (`POST /auth/refresh`, `POST /auth/logout`).
+ * Validates `Origin` (or fallback `Referer` origin when `Origin` is absent) against explicit
+ * `AUTH_TRUSTED_ORIGINS` for ALL cookie-setting and cookie-authenticated auth POST endpoints:
+ * - `POST /auth/register`
+ * - `POST /auth/login`
+ * - `POST /auth/refresh`
+ * - `POST /auth/logout`
+ *
+ * SECURITY INVARIANTS:
+ * - Explicitly supplied untrusted, `null`, duplicated, or malformed `Origin` headers always fail
+ *   closed and are never overridden by a trusted `Referer`.
+ * - When `requireOriginForCookiePost` is true (always enforced when `NODE_ENV=production`),
+ *   missing `Origin` and `Referer` fails closed regardless of whether a refresh cookie is present.
  */
 @Injectable()
 export class OriginValidationGuard implements CanActivate {
@@ -23,11 +67,11 @@ export class OriginValidationGuard implements CanActivate {
 
     const rawOrigin = request.headers['origin'];
     if (rawOrigin !== undefined) {
-      if (
-        typeof rawOrigin !== 'string' ||
-        rawOrigin === 'null' ||
-        !trustedOrigins.includes(rawOrigin)
-      ) {
+      if (typeof rawOrigin !== 'string') {
+        throw new ForbiddenException('Untrusted request origin.');
+      }
+      const normalizedOrigin = parseStrictHttpOrigin(rawOrigin);
+      if (normalizedOrigin === null || !trustedOrigins.includes(normalizedOrigin)) {
         throw new ForbiddenException('Untrusted request origin.');
       }
       return true;
@@ -38,22 +82,14 @@ export class OriginValidationGuard implements CanActivate {
       if (typeof rawReferer !== 'string') {
         throw new ForbiddenException('Untrusted request origin.');
       }
-      let refererOrigin: string;
-      try {
-        refererOrigin = new URL(rawReferer).origin;
-      } catch {
-        throw new ForbiddenException('Untrusted request origin.');
-      }
-      if (!trustedOrigins.includes(refererOrigin)) {
+      const refererOrigin = parseStrictRefererOrigin(rawReferer);
+      if (refererOrigin === null || !trustedOrigins.includes(refererOrigin)) {
         throw new ForbiddenException('Untrusted request origin.');
       }
       return true;
     }
 
-    if (
-      this.configService.values.requireOriginForCookiePost &&
-      extractRefreshTokenFromRequest(request) !== null
-    ) {
+    if (this.configService.values.requireOriginForCookiePost) {
       throw new ForbiddenException('Origin header is required for credentialed requests.');
     }
 

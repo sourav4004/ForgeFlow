@@ -44,7 +44,7 @@ export class AuthController {
 
   @Post('register')
   @HttpCode(HttpStatus.CREATED)
-  @UseGuards(ThrottlerGuard)
+  @UseGuards(ThrottlerGuard, OriginValidationGuard)
   public async register(
     @Body(new ZodValidationPipe(RegisterRequestSchema)) body: RegisterRequestDto,
     @Res({ passthrough: true }) response: Response,
@@ -60,7 +60,7 @@ export class AuthController {
 
   @Post('login')
   @HttpCode(HttpStatus.OK)
-  @UseGuards(ThrottlerGuard)
+  @UseGuards(ThrottlerGuard, OriginValidationGuard)
   public async login(
     @Body(new ZodValidationPipe(LoginRequestSchema)) body: LoginRequestDto,
     @Res({ passthrough: true }) response: Response,

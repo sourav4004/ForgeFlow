@@ -4,7 +4,9 @@ import type { WorkflowGraph } from '@flowforge/contracts';
 import {
   AccessDeniedError,
   assertTestDatabaseUrl,
+  computeExecutionRequestFingerprint,
   createPrismaClient,
+  deriveNamespacedOutboxIdempotencyKey,
   EXECUTION_AGGREGATE_TYPE,
   ExecutionEventRepository,
   ExecutionLifecycleRepository,
@@ -12,6 +14,7 @@ import {
   ExecutionStatus,
   ExecutionTransitionConflictError,
   getTestDatabaseUrl,
+  insertExecutionRequestedOutboxEvent,
   NodeExecutionConflictError,
   NodeExecutionRepository,
   NodeExecutionStatus,
@@ -111,16 +114,63 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
   let workflowBId: string;
   let versionB1Id: string;
 
-  async function createStartedExecutionInA(tag: string, versionId: string = versionA1Id) {
-    const req = await executionRepo.createExecutionRequest(
-      { actorUserId: userOwnerAId, workspaceId: workspaceAId },
-      {
-        workflowId: workflowAId,
-        workflowVersionId: versionId,
-        input: { tag },
-        idempotencyKey: `c4b-${tag}-${runSuffix}`,
-      },
+  async function insertLegacyExecutionWithOutbox(params: {
+    readonly actorUserId: string;
+    readonly workspaceId: string;
+    readonly workflowId: string;
+    readonly workflowVersionId: string;
+    readonly input: Record<string, unknown>;
+    readonly idempotencyKey: string;
+  }) {
+    const namespacedKey = deriveNamespacedOutboxIdempotencyKey(
+      params.workspaceId,
+      params.idempotencyKey,
     );
+    const fingerprint = computeExecutionRequestFingerprint({
+      actorUserId: params.actorUserId,
+      workspaceId: params.workspaceId,
+      workflowId: params.workflowId,
+      workflowVersionId: params.workflowVersionId,
+      triggerType: 'MANUAL',
+      inputDescriptor: { present: true, canonicalJson: JSON.stringify(params.input) },
+    });
+    return client.$transaction(async (tx) => {
+      const execution = await tx.execution.create({
+        data: {
+          workspaceId: params.workspaceId,
+          workflowId: params.workflowId,
+          workflowVersionId: params.workflowVersionId,
+          status: ExecutionStatus.PENDING,
+          triggerType: 'MANUAL',
+          input: params.input as never,
+          startedAt: null,
+          completedAt: null,
+        },
+      });
+      const outboxEvent = await insertExecutionRequestedOutboxEvent(tx, {
+        executionId: execution.id,
+        workspaceId: params.workspaceId,
+        workflowId: params.workflowId,
+        workflowVersionId: params.workflowVersionId,
+        triggerType: 'MANUAL',
+        requestedByUserId: params.actorUserId,
+        requestFingerprint: fingerprint,
+        idempotencyKey: namespacedKey,
+        nextRetryAt: execution.createdAt,
+      });
+      return { execution, outboxEventId: outboxEvent.id };
+    });
+  }
+
+  async function createStartedExecutionInA(tag: string, versionId: string = versionA1Id) {
+    const req = await insertLegacyExecutionWithOutbox({
+      actorUserId: userOwnerAId,
+      workspaceId: workspaceAId,
+      workflowId: workflowAId,
+      workflowVersionId: versionId,
+      input: { tag },
+      idempotencyKey: `c4b-${tag}-${runSuffix}`,
+    });
     createdOutboxIds.add(req.outboxEventId);
     const execRuntime = { workerId: 'c4b-exec-starter' };
     const startedExec = await lifecycleRepo.startExecution(execRuntime, {
@@ -327,15 +377,14 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
       const runtime = { workerId: 'worker-node-id' };
 
       // PENDING Execution cannot start node attempts prematurely
-      const pendingReq = await executionRepo.createExecutionRequest(
-        { actorUserId: userOwnerAId, workspaceId: workspaceAId },
-        {
-          workflowId: workflowAId,
-          workflowVersionId: versionA1Id,
-          input: { check: 'pending' },
-          idempotencyKey: `c4b-pending-${runSuffix}`,
-        },
-      );
+      const pendingReq = await insertLegacyExecutionWithOutbox({
+        actorUserId: userOwnerAId,
+        workspaceId: workspaceAId,
+        workflowId: workflowAId,
+        workflowVersionId: versionA1Id,
+        input: { check: 'pending' },
+        idempotencyKey: `c4b-pending-${runSuffix}`,
+      });
       createdOutboxIds.add(pendingReq.outboxEventId);
 
       const pendingErr = await nodeRepo
@@ -914,15 +963,14 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
       const runtime = { workerId: 'worker-c4b-reads' };
       const reqA = await createStartedExecutionInA('reads-a', versionA2Id);
 
-      const reqB = await executionRepo.createExecutionRequest(
-        { actorUserId: userOwnerBId, workspaceId: workspaceBId },
-        {
-          workflowId: workflowBId,
-          workflowVersionId: versionB1Id,
-          input: { secret: 'b' },
-          idempotencyKey: `c4b-reads-b-${runSuffix}`,
-        },
-      );
+      const reqB = await insertLegacyExecutionWithOutbox({
+        actorUserId: userOwnerBId,
+        workspaceId: workspaceBId,
+        workflowId: workflowBId,
+        workflowVersionId: versionB1Id,
+        input: { secret: 'b' },
+        idempotencyKey: `c4b-reads-b-${runSuffix}`,
+      });
       createdOutboxIds.add(reqB.outboxEventId);
       const startedB = await lifecycleRepo.startExecution(runtime, {
         executionId: reqB.execution.id,
@@ -1071,15 +1119,14 @@ describe('NodeExecution Checkpoints, Attempt Lifecycle & History (Live PostgreSQ
       const workerB = { workerId: `reclaim-worker-b-${runSuffix}` };
 
       const createReclaimedExecution = async (tag: string) => {
-        const req = await executionRepo.createExecutionRequest(
-          { actorUserId: userOwnerAId, workspaceId: workspaceAId },
-          {
-            workflowId: workflowAId,
-            workflowVersionId: versionA1Id,
-            input: { tag },
-            idempotencyKey: `c4b-lease-fence-${tag}-${runSuffix}`,
-          },
-        );
+        const req = await insertLegacyExecutionWithOutbox({
+          actorUserId: userOwnerAId,
+          workspaceId: workspaceAId,
+          workflowId: workflowAId,
+          workflowVersionId: versionA1Id,
+          input: { tag },
+          idempotencyKey: `c4b-lease-fence-${tag}-${runSuffix}`,
+        });
         createdOutboxIds.add(req.outboxEventId);
         await client.outboxEvent.update({
           where: { id: req.outboxEventId },

@@ -1530,6 +1530,34 @@ To maintain technical integrity and prevent false assumptions, verification evid
   - Thinking models count thought tokens against `max_output_tokens` and `total_tokens` (thought traces and thought-token breakdowns remain hidden by design).
   - Stateless single-request text generation only (no streaming, tool/function calling, grounding, code execution, MCP tools, multi-turn loops, `CONDITION` branching, or SSE streaming). Interactive Chrome E2E and remote GitHub Actions CI were not run in this pass.
 
+### Milestone 3D-B.1 — Execution Reliability and Authentication Hardening
+
+- **Date**: 2026-12-22
+- **Status**: `COMPLETED` (with documented retry-exhaustion limitation)
+- **Scope**: Fix indefinitely `PENDING` unsupported workflow executions via shared `@flowforge/workflow-core` runtime compatibility validation, HTTP `422 WORKFLOW_RUNTIME_UNSUPPORTED` admission checks, defensive worker `PENDING -> FAILED` preflight rejection, and consistent `OriginValidationGuard` hardening across `POST /api/v1/auth/{register,login,refresh,logout}` + production config enforcement.
+- **Files Created**:
+  - `packages/workflow-core/src/runtime-compatibility.ts`, `packages/workflow-core/test/runtime-compatibility.spec.ts`
+  - `apps/api/test/auth-origin-matrix.spec.ts`, `apps/api/test/integration/auth-origin-live.spec.ts`, `apps/api/test/integration/execution-admission.spec.ts`
+  - `apps/worker/test/integration/preflight-rejection.spec.ts`
+  - `apps/web/test/runtime-compatibility-ui.spec.tsx`
+- **Files Modified**:
+  - `packages/workflow-core/src/index.ts`
+  - `packages/database/src/errors/repository-errors.ts`, `src/execution/{execution.repository,execution-lifecycle,execution-lifecycle-types,execution-events}.ts`, `src/index.ts`
+  - `packages/database/test/execution-repository.spec.ts`, `test/integration/{execution-outbox,execution-lifecycle-history,outbox-delivery-lifecycle,approval-request-lifecycle,node-execution-checkpoints}.spec.ts`
+  - `apps/api/.env.example`, `src/common/filters/http-exception.filter.ts`, `src/config/api-config.ts`, `src/auth/guards/origin-validation.guard.ts`, `src/auth/auth.controller.ts`
+  - `apps/worker/src/runtime/{linear-graph-planner,deterministic-workflow-runner}.ts`, `scripts/verify-live-llm-e2e.mjs`, `test/integration/execution-runtime.spec.ts`
+  - `apps/web/src/lib/{errors,api-client}.ts`, `src/components/{ui,ExecutionLaunchCard}.tsx`, `src/components/editor/{graph-operations,WorkflowEditor}.tsx`, `test/{llm-workflow-ui,workflow-editor,workflows-and-executions}.spec.tsx`
+  - Docs: `README.md`, `ARCHITECTURE.md`, `TECHNICAL_DECISIONS.md`, `DEVELOPMENT_PLAN.md`, `DEVELOPMENT_LOG.md`, `CHANGELOG.md`
+- **Verification**: `[AGENT-LOCAL]`
+  - Isolated snapshot against commit `2461584`: `pnpm install --frozen-lockfile`, `format:check`, `lint:root`, `lint`, `db:validate`, `build`, `typecheck`, all 6 `typecheck:test`, and `pnpm run test` passed (`50` files / `1,023` offline tests: `@flowforge/contracts` `14`/`406`, `@flowforge/workflow-core` `8`/`394`, `@flowforge/database` `11`/`135`, `@flowforge/api` `5`/`25`, `@flowforge/worker` `6`/`39`, `@flowforge/web` `6`/`24`).
+  - All `6` committed Prisma migrations deployed and verified `up to date` against a disposable `postgres:17-alpine` (`17.11`) container matching committed CI.
+  - Full live PostgreSQL 17 + Redis 7.4 integration verification ran against the combined working tree (`database` `9`/`87` × 2, `worker` `5`/`19` × 2, `api` `5`/`16` × 2 = `19` files / `122` distinct live tests + cross-process E2E exit `0`).
+  - Review fixes verified: `loadPinnedWorkflowVersion` enclosed inside preflight deterministic error boundary, `persistPendingPreflightRejection` and version-lookup persistence errors sanitized (no raw DB strings in errors/logs/BullMQ `failedReason`), explicit `Retry Compatibility Check` button added to `ExecutionLaunchCard` with per-version cache invalidation and stale-response protection, and 4-runner live race assertions tightened to exact `1` `UnsupportedWorkflowShapeError` + `3` `ALREADY_TERMINAL` `FAILED` outcomes.
+- **Known Limitations**:
+  - Multi-tab concurrent `/auth/refresh` races still rely on single-flight client coalescing per tab; two independent tabs racing simultaneously with the same rotated cookie may trigger family-wide replay revocation by design.
+  - Historical `PENDING` executions created before Phase 3D-B.1 are NOT auto-mutated; inspect and safely drain them via the worker preflight path or a reviewed operator script after backup.
+  - If repeated transient DB outages exhaust configured BullMQ retries during preflight rejection, the execution can remain `PENDING` while the BullMQ job sits in `failed` until a reconciliation sweep is added.
+
 ---
 
 ## 4. Upcoming Work

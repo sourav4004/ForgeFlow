@@ -151,7 +151,7 @@ try {
   // 1. Register user + create workspace
   const regRes = await fetch(`${apiBaseUrl}/auth/register`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
     body: JSON.stringify({
       email: `llm-e2e-${suffix}@flowforge.local`,
       password: `LiveE2e!${randomUUID().slice(0, 8)}A1`,

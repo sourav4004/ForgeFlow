@@ -20,6 +20,7 @@ import {
   verifyLiveTestDatabaseIdentity,
   WorkflowPublicationRepository,
   WorkflowRepository,
+  WorkflowRuntimeUnsupportedError,
   WorkspaceRole,
   type PrismaClient,
 } from '@flowforge/database';
@@ -768,54 +769,101 @@ describe('Phase 3A Deterministic Execution Runtime E2E (Live PostgreSQL 17)', ()
     expect(persistedB.output).toEqual(expectedOutB);
   });
 
-  it('rejects unsupported shapes/node kinds before admission and persists runtime node/transform failures cleanly', async () => {
-    // 1. Unsupported 4-node graph -> rejected in preflight BEFORE PENDING -> RUNNING transition
-    const reqShape = await executionRepo.createExecutionRequest(
-      { actorUserId: userOwnerId, workspaceId },
-      {
+  it('rejects unsupported shapes/node kinds at admission and transitions legacy PENDING rows to FAILED in worker preflight', async () => {
+    // 1. New execution requests for unsupported shapes/node kinds are rejected at admission (no Execution/Outbox created)
+    await expect(
+      executionRepo.createExecutionRequest(
+        { actorUserId: userOwnerId, workspaceId },
+        {
+          workflowId,
+          workflowVersionId: version2FourNodeId,
+          input: {},
+          idempotencyKey: `p3a-shape-adm-${runSuffix}`,
+        },
+      ),
+    ).rejects.toThrow(WorkflowRuntimeUnsupportedError);
+
+    await expect(
+      executionRepo.createExecutionRequest(
+        { actorUserId: userOwnerId, workspaceId },
+        {
+          workflowId,
+          workflowVersionId: version3ApprovalId,
+          input: {},
+          idempotencyKey: `p3a-appr-adm-${runSuffix}`,
+        },
+      ),
+    ).rejects.toThrow(WorkflowRuntimeUnsupportedError);
+
+    // 2. Legacy pre-existing PENDING 4-node graph -> worker preflight transitions PENDING -> FAILED with 1 audit event and 0 nodes
+    const legacyShapeExec = await client.execution.create({
+      data: {
+        workspaceId,
         workflowId,
         workflowVersionId: version2FourNodeId,
+        status: ExecutionStatus.PENDING,
+        triggerType: 'MANUAL',
         input: {},
-        idempotencyKey: `p3a-shape-${runSuffix}`,
+        startedAt: null,
+        completedAt: null,
       },
-    );
-    createdOutboxIds.add(reqShape.outboxEventId);
-    await expect(runner.runExecution(reqShape.execution.id)).rejects.toThrow(
+    });
+    await expect(runner.runExecution(legacyShapeExec.id)).rejects.toThrow(
       UnsupportedWorkflowShapeError,
     );
-    const execShape = await lifecycleRepo.getExecutionLifecycleState(reqShape.execution.id);
-    expect(execShape?.status).toBe(ExecutionStatus.PENDING);
+    const execShape = await lifecycleRepo.getExecutionLifecycleState(legacyShapeExec.id);
+    expect(execShape?.status).toBe(ExecutionStatus.FAILED);
     expect(execShape?.startedAt).toBeNull();
-    expect(
-      await client.executionEvent.count({ where: { executionId: reqShape.execution.id } }),
-    ).toBe(0);
-    expect(
-      await client.nodeExecution.count({ where: { executionId: reqShape.execution.id } }),
-    ).toBe(0);
-
-    // 2. Unsupported node kind (APPROVAL) -> rejected in preflight BEFORE starting Execution
-    const reqAppr = await executionRepo.createExecutionRequest(
-      { actorUserId: userOwnerId, workspaceId },
-      {
-        workflowId,
-        workflowVersionId: version3ApprovalId,
-        input: {},
-        idempotencyKey: `p3a-appr-${runSuffix}`,
-      },
-    );
-    createdOutboxIds.add(reqAppr.outboxEventId);
-    await expect(runner.runExecution(reqAppr.execution.id)).rejects.toThrow(
-      UnsupportedNodeOperationError,
-    );
-    const execAppr = await lifecycleRepo.getExecutionLifecycleState(reqAppr.execution.id);
-    expect(execAppr?.status).toBe(ExecutionStatus.PENDING);
-    expect(execAppr?.startedAt).toBeNull();
-    expect(
-      await client.executionEvent.count({ where: { executionId: reqAppr.execution.id } }),
-    ).toBe(0);
-    expect(await client.nodeExecution.count({ where: { executionId: reqAppr.execution.id } })).toBe(
+    expect(execShape?.completedAt).not.toBeNull();
+    expect(execShape?.error).toMatchObject({
+      code: 'UNSUPPORTED_WORKFLOW_SHAPE',
+      retryable: false,
+    });
+    const shapeEvents = await client.executionEvent.findMany({
+      where: { executionId: legacyShapeExec.id },
+    });
+    expect(shapeEvents).toHaveLength(1);
+    expect(shapeEvents[0]?.type).toBe('EXECUTION_FAILED');
+    expect(await client.nodeExecution.count({ where: { executionId: legacyShapeExec.id } })).toBe(
       0,
     );
+
+    // Duplicate delivery on already-FAILED legacy row is skipped cleanly with zero extra events
+    const dupShape = await runner.runExecution(legacyShapeExec.id);
+    expect(dupShape).toMatchObject({
+      outcome: 'rejected_admission',
+      reason: 'ALREADY_TERMINAL',
+      currentStatus: ExecutionStatus.FAILED,
+    });
+    expect(await client.executionEvent.count({ where: { executionId: legacyShapeExec.id } })).toBe(
+      1,
+    );
+
+    // 3. Legacy pre-existing PENDING APPROVAL graph -> worker preflight transitions PENDING -> FAILED with 1 audit event and 0 nodes
+    const legacyApprExec = await client.execution.create({
+      data: {
+        workspaceId,
+        workflowId,
+        workflowVersionId: version3ApprovalId,
+        status: ExecutionStatus.PENDING,
+        triggerType: 'MANUAL',
+        input: {},
+        startedAt: null,
+        completedAt: null,
+      },
+    });
+    await expect(runner.runExecution(legacyApprExec.id)).rejects.toThrow(
+      UnsupportedNodeOperationError,
+    );
+    const execAppr = await lifecycleRepo.getExecutionLifecycleState(legacyApprExec.id);
+    expect(execAppr?.status).toBe(ExecutionStatus.FAILED);
+    expect(execAppr?.startedAt).toBeNull();
+    expect(execAppr?.completedAt).not.toBeNull();
+    expect(execAppr?.error).toMatchObject({ code: 'UNSUPPORTED_NODE_OPERATION', retryable: false });
+    expect(await client.executionEvent.count({ where: { executionId: legacyApprExec.id } })).toBe(
+      1,
+    );
+    expect(await client.nodeExecution.count({ where: { executionId: legacyApprExec.id } })).toBe(0);
 
     // 3. Input validation failure (bad field type + null input when fields are declared) -> INPUT FAILED
     const reqBadInput = await executionRepo.createExecutionRequest(

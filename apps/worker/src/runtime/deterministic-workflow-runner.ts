@@ -160,12 +160,29 @@ export class DeterministicWorkflowRunner {
           }
         }
 
-        const preflightVersion = await this.loadPinnedWorkflowVersion({
-          workflowVersionId: existingState.workflowVersionId,
-          workflowId: existingState.workflowId,
-          workspaceId: existingState.workspaceId,
-        });
-        preflightPlan = planLinearWorkflow(preflightVersion.definition);
+        try {
+          const preflightVersion = await this.loadPinnedWorkflowVersion({
+            workflowVersionId: existingState.workflowVersionId,
+            workflowId: existingState.workflowId,
+            workspaceId: existingState.workspaceId,
+          });
+          preflightPlan = planLinearWorkflow(preflightVersion.definition);
+        } catch (preflightError) {
+          if (
+            existingState.status === ExecutionStatus.PENDING &&
+            isDeterministicPreflightError(preflightError)
+          ) {
+            const rejectedOutcome = await this.persistPendingPreflightRejection(
+              runtime,
+              executionId,
+              preflightError,
+            );
+            if (rejectedOutcome !== null) {
+              return rejectedOutcome;
+            }
+          }
+          throw preflightError;
+        }
       }
     }
 
@@ -749,7 +766,17 @@ export class DeterministicWorkflowRunner {
         },
       });
     } catch (error) {
-      throw toRuntimePersistenceError(error, 'RUNTIME_PERSISTENCE_FAILED');
+      this.logger.error('Failed to load pinned workflow version', {
+        workflowVersionId: ref.workflowVersionId,
+        workflowId: ref.workflowId,
+        workspaceId: ref.workspaceId,
+        code: 'RUNTIME_PERSISTENCE_FAILED',
+      });
+      throw new RuntimePersistenceError(
+        'RUNTIME_PERSISTENCE_FAILED',
+        'Failed to load pinned workflow version due to a persistence error.',
+        { cause: error },
+      );
     }
 
     if (!pinnedVersion) {
@@ -845,6 +872,70 @@ export class DeterministicWorkflowRunner {
       );
     }
   }
+
+  private async persistPendingPreflightRejection(
+    runtime: { readonly workerId: string },
+    executionId: string,
+    preflightError: WorkflowRuntimeError,
+  ): Promise<ExecuteWorkflowResult | null> {
+    if (typeof this.lifecycleRepo.rejectPendingExecutionPreflight !== 'function') {
+      return null;
+    }
+
+    const failureInput = toSanitizedExecutionFailureInput(preflightError);
+    this.logger.error('Workflow execution rejected during preflight compatibility check', {
+      executionId,
+      code: failureInput.code,
+      message: failureInput.message,
+    });
+
+    try {
+      await this.lifecycleRepo.rejectPendingExecutionPreflight(runtime, {
+        executionId,
+        error: failureInput,
+      });
+      return null;
+    } catch (secondaryError) {
+      if (secondaryError instanceof ExecutionTransitionConflictError) {
+        return {
+          outcome: 'rejected_admission',
+          reason: secondaryError.reason,
+          executionId,
+          currentStatus: secondaryError.currentStatus,
+        };
+      }
+      if (secondaryError instanceof ResourceNotFoundError) {
+        throw new WorkflowRuntimeError('RESOURCE_NOT_FOUND', secondaryError.message, {
+          cause: secondaryError,
+        });
+      }
+      // Preserve retry path for transient DB/infrastructure outages during failure persistence
+      // without leaking raw database error messages into logs, BullMQ failedReason, or responses.
+      this.logger.error('Failed to persist preflight rejection', {
+        executionId,
+        code: 'RUNTIME_PERSISTENCE_FAILED',
+        preflightCode: failureInput.code,
+      });
+      throw new RuntimePersistenceError(
+        'RUNTIME_PERSISTENCE_FAILED',
+        `Preflight failure persistence failed for execution '${executionId}' after error (${failureInput.code}).`,
+        { cause: preflightError, secondaryFailure: secondaryError },
+      );
+    }
+  }
+}
+
+const DETERMINISTIC_PREFLIGHT_ERROR_CODES = new Set([
+  'UNSUPPORTED_WORKFLOW_SHAPE',
+  'INVALID_PUBLISHED_DEFINITION',
+  'UNSUPPORTED_NODE_OPERATION',
+  'MISSING_DATA_REFERENCE',
+]);
+
+function isDeterministicPreflightError(error: unknown): error is WorkflowRuntimeError {
+  return (
+    error instanceof WorkflowRuntimeError && DETERMINISTIC_PREFLIGHT_ERROR_CODES.has(error.code)
+  );
 }
 
 function isLeaseConflictOrLost(error: unknown): boolean {

@@ -131,13 +131,16 @@ export function WorkflowEditor({
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
           {validation.isNullDraft ? (
             <StatusBadge label="No Draft Graph (SQL NULL)" />
-          ) : validation.publishReady ? (
-            <StatusBadge label="Publish Ready" tone="success" />
+          ) : !validation.structurallyValid || !validation.publishReady ? (
+            <StatusBadge label="Invalid Draft" tone="warning" />
           ) : (
-            <StatusBadge label="Needs Completion Before Publish" tone="warning" />
+            <StatusBadge label="Publish Ready" tone="success" />
           )}
-          {validation.phase3ALinearCompatible ? (
-            <StatusBadge label="Linear Runtime Ready" tone="accent" />
+          {validation.runtimeCompatibility?.status === 'compatible' ? (
+            <StatusBadge label="Runtime Compatible" tone="accent" />
+          ) : validation.publishReady &&
+            validation.runtimeCompatibility?.status === 'incompatible' ? (
+            <StatusBadge label="Runtime Unsupported" tone="warning" />
           ) : null}
           {dirty ? <StatusBadge label="Unsaved Changes" tone="warning" /> : null}
 
@@ -191,6 +194,19 @@ export function WorkflowEditor({
                   [{issue.stage}:{issue.code}]
                 </code>{' '}
                 {issue.message}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {validation.publishReady && validation.runtimeCompatibility?.status === 'incompatible' ? (
+        <div className="ff-alert" data-tone="warning">
+          <strong>Runtime Unsupported (Draft can still be saved and published)</strong>
+          <ul style={{ paddingLeft: '1.1rem', fontSize: '0.8rem' }}>
+            {validation.runtimeCompatibility.issues.slice(0, 6).map((issue, idx) => (
+              <li key={`${issue.code}-${idx}`}>
+                <code className="ff-mono">[{issue.code}]</code> {issue.message}
               </li>
             ))}
           </ul>

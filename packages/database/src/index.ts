@@ -7,9 +7,11 @@ export {
   ResourceNotFoundError,
   ValidationFailedError,
   ConflictError,
+  WorkflowRuntimeUnsupportedError,
   mapPrismaRepositoryError,
   type RepositoryErrorCode,
   type RepositoryValidationIssue,
+  type RuntimeCompatibilityDiagnosticIssue,
   type PrismaErrorMappingContext,
 } from './errors/repository-errors.js';
 
@@ -214,6 +216,7 @@ export {
   type ExecutionFailureInput,
   type FailExecutionInput,
   type ReclaimExecutionLeaseInput,
+  type RejectPendingExecutionPreflightInput,
   type RenewExecutionLeaseInput,
   type ExecutionLeaseInfo,
   type ExecutionEventRecord,

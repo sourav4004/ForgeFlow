@@ -1,7 +1,11 @@
 import { Prisma } from '../client.js';
 
 export type RepositoryErrorCode =
-  'ACCESS_DENIED' | 'RESOURCE_NOT_FOUND' | 'VALIDATION_FAILED' | 'CONFLICT';
+  | 'ACCESS_DENIED'
+  | 'RESOURCE_NOT_FOUND'
+  | 'VALIDATION_FAILED'
+  | 'CONFLICT'
+  | 'WORKFLOW_RUNTIME_UNSUPPORTED';
 
 export interface RepositoryValidationIssue {
   readonly path: readonly (string | number)[];
@@ -50,6 +54,27 @@ export class ValidationFailedError extends RepositoryError {
 export class ConflictError extends RepositoryError {
   constructor(message = 'Resource conflict.', options?: ErrorOptions) {
     super('CONFLICT', message, options);
+  }
+}
+
+export interface RuntimeCompatibilityDiagnosticIssue extends RepositoryValidationIssue {
+  readonly code: string;
+}
+
+/**
+ * Emitted when a new execution request targets a published workflow version that is
+ * structurally valid / publishable yet unsupported by the current execution runtime.
+ */
+export class WorkflowRuntimeUnsupportedError extends RepositoryError {
+  public readonly issues: readonly RuntimeCompatibilityDiagnosticIssue[];
+
+  constructor(
+    message = 'Workflow version is not compatible with the current execution runtime.',
+    issues: readonly RuntimeCompatibilityDiagnosticIssue[] = [],
+    options?: ErrorOptions,
+  ) {
+    super('WORKFLOW_RUNTIME_UNSUPPORTED', message, options);
+    this.issues = issues;
   }
 }
 

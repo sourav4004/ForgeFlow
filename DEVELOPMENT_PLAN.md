@@ -260,6 +260,12 @@ flowchart TD
 
 ---
 
+### Phase 3D-B.1 Status Update (2026-12-22)
+
+- **Execution Reliability & Authentication Hardening**: **COMPLETED** — Shared `validateWorkflowRuntimeCompatibility` in `@flowforge/workflow-core`, HTTP `422 WORKFLOW_RUNTIME_UNSUPPORTED` admission gate, atomic worker `PENDING -> FAILED` preflight rejection, hardened `OriginValidationGuard` across `register`/`login`/`refresh`/`logout` + production config lock, and frontend draft/version compatibility UI.
+
+---
+
 ## 8. Critical Path Dependencies
 
 ```text

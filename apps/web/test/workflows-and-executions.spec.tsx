@@ -237,6 +237,19 @@ describe('Phase 3C Workflows, Immutable Versions & Executions', () => {
           hasMore: false,
         });
       }
+      if (
+        url.endsWith(
+          `/api/v1/workspaces/${WORKSPACE_ID}/workflows/${WORKFLOW_ID}/versions/${VERSION_1_ID}`,
+        )
+      ) {
+        return jsonResponse(200, {
+          id: VERSION_1_ID,
+          workflowId: WORKFLOW_ID,
+          versionNumber: 1,
+          definition: buildStarterLinearWorkflowGraph(),
+          createdAt: '2026-12-10T11:05:00.000Z',
+        });
+      }
       if (url.endsWith(`/api/v1/workspaces/${WORKSPACE_ID}/workflows/${WORKFLOW_ID}`)) {
         return jsonResponse(200, workflowRecord);
       }
@@ -380,6 +393,19 @@ describe('Phase 3C Workflows, Immutable Versions & Executions', () => {
           items: [makeWorkspace('OWNER')],
           nextCursor: null,
           hasMore: false,
+        });
+      }
+      if (
+        url.endsWith(
+          `/api/v1/workspaces/${WORKSPACE_ID}/workflows/${WORKFLOW_ID}/versions/${VERSION_1_ID}`,
+        )
+      ) {
+        return jsonResponse(200, {
+          id: VERSION_1_ID,
+          workflowId: WORKFLOW_ID,
+          versionNumber: 1,
+          definition: buildStarterLinearWorkflowGraph(),
+          createdAt: '2026-12-10T11:05:00.000Z',
         });
       }
       if (
@@ -679,6 +705,19 @@ describe('Phase 3C Workflows, Immutable Versions & Executions', () => {
           hasMore: false,
         });
       }
+      if (
+        url.endsWith(
+          `/api/v1/workspaces/${WORKSPACE_ID}/workflows/${WORKFLOW_ID}/versions/${VERSION_1_ID}`,
+        )
+      ) {
+        return jsonResponse(200, {
+          id: VERSION_1_ID,
+          workflowId: WORKFLOW_ID,
+          versionNumber: 1,
+          definition: buildStarterLinearWorkflowGraph(),
+          createdAt: '2026-12-10T11:05:00.000Z',
+        });
+      }
       if (url.endsWith(`/api/v1/workspaces/${WORKSPACE_ID}/executions/${EXECUTION_1_ID}`)) {
         const snapshot = states[Math.min(pollCount, states.length - 1)]!;
         pollCount += 1;
@@ -768,6 +807,19 @@ describe('Phase 3C Workflows, Immutable Versions & Executions', () => {
           items: [makeWorkspace('OWNER')],
           nextCursor: null,
           hasMore: false,
+        });
+      }
+      if (
+        url.endsWith(
+          `/api/v1/workspaces/${WORKSPACE_ID}/workflows/${WORKFLOW_ID}/versions/${VERSION_1_ID}`,
+        )
+      ) {
+        return jsonResponse(200, {
+          id: VERSION_1_ID,
+          workflowId: WORKFLOW_ID,
+          versionNumber: 1,
+          definition: buildStarterLinearWorkflowGraph(),
+          createdAt: '2026-12-10T11:05:00.000Z',
         });
       }
       if (url.endsWith(`/api/v1/workspaces/${WORKSPACE_ID}/executions/${EXECUTION_1_ID}`)) {
@@ -955,6 +1007,19 @@ describe('Phase 3C Workflows, Immutable Versions & Executions', () => {
           items: [makeWorkspace('OWNER')],
           nextCursor: null,
           hasMore: false,
+        });
+      }
+      if (
+        url.endsWith(
+          `/api/v1/workspaces/${WORKSPACE_ID}/workflows/${WORKFLOW_ID}/versions/${VERSION_1_ID}`,
+        )
+      ) {
+        return jsonResponse(200, {
+          id: VERSION_1_ID,
+          workflowId: WORKFLOW_ID,
+          versionNumber: 1,
+          definition: buildStarterLinearWorkflowGraph(),
+          createdAt: '2026-12-10T11:05:00.000Z',
         });
       }
       if (url.endsWith(`/api/v1/workspaces/${WORKSPACE_ID}/executions/${EXECUTION_1_ID}`)) {

@@ -28,6 +28,9 @@ import {
   type NodeExecutionContext,
   type ResolvedNodeInputs,
 } from '../src/runtime/index.js';
+import { processExecutionQueueJob } from '../src/consumer/execution-job-processor.js';
+import type { LlmProvider } from '../src/llm/llm-provider-types.js';
+import { UnrecoverableError } from 'bullmq';
 
 function createValidLinearWorkflowGraph(dividerRightIsRef = false): WorkflowGraph {
   return {
@@ -630,6 +633,337 @@ describe('Phase 3A Deterministic Workflow Runtime (Offline Unit Tests)', () => {
       await expect(runner.runExecution('missing-exec')).rejects.toMatchObject({
         code: 'RESOURCE_NOT_FOUND',
       });
+    });
+
+    it('rejects a PENDING execution deterministically when scoped pinned-version lookup returns null', async () => {
+      const findFirst = vi.fn().mockResolvedValue(null);
+      const prismaMock = {
+        workflowVersion: { findFirst },
+      } as unknown as PrismaClient;
+
+      const rejectPendingExecutionPreflight = vi.fn().mockResolvedValue({
+        execution: { id: 'exec-missing-ver', status: ExecutionStatus.FAILED },
+        event: { id: 'ev-fail-1', type: 'EXECUTION_FAILED' },
+      });
+      const lifecycleMock = {
+        getExecutionLifecycleState: vi.fn().mockResolvedValue({
+          id: 'exec-missing-ver',
+          workspaceId: 'ws-tenant-a',
+          workflowId: 'wf-1',
+          workflowVersionId: 'ver-missing',
+          status: ExecutionStatus.PENDING,
+          triggerType: 'MANUAL',
+          startedAt: null,
+          completedAt: null,
+          createdAt: new Date(),
+          input: {},
+          output: null,
+          error: null,
+        }),
+        rejectPendingExecutionPreflight,
+        startExecution: vi.fn(),
+        failExecution: vi.fn(),
+      } as unknown as ExecutionLifecycleRepository;
+      const nodeMock = { startNodeAttempt: vi.fn() } as unknown as NodeExecutionRepository;
+      const llmSpy = {
+        provider: 'gemini' as const,
+        model: 'mock-gemini',
+        generateText: vi.fn(),
+      } as unknown as LlmProvider;
+
+      const runner = new DeterministicWorkflowRunner({
+        prisma: prismaMock,
+        workerId: 'mock-worker',
+        lifecycleRepo: lifecycleMock,
+        nodeRepo: nodeMock,
+        llmProvider: llmSpy,
+      });
+
+      await expect(runner.runExecution('exec-missing-ver')).rejects.toThrow(
+        InvalidPublishedWorkflowError,
+      );
+      expect(findFirst).toHaveBeenCalledWith({
+        where: {
+          id: 'ver-missing',
+          workflowId: 'wf-1',
+          workflow: { workspaceId: 'ws-tenant-a' },
+        },
+        select: { id: true, definition: true },
+      });
+      expect(rejectPendingExecutionPreflight).toHaveBeenCalledTimes(1);
+      expect(rejectPendingExecutionPreflight).toHaveBeenCalledWith(
+        { workerId: 'mock-worker' },
+        {
+          executionId: 'exec-missing-ver',
+          error: expect.objectContaining({
+            code: 'INVALID_PUBLISHED_DEFINITION',
+            retryable: false,
+          }),
+        },
+      );
+      expect(lifecycleMock.startExecution).not.toHaveBeenCalled();
+      expect(lifecycleMock.failExecution).not.toHaveBeenCalled();
+      expect(nodeMock.startNodeAttempt).not.toHaveBeenCalled();
+      expect(llmSpy.generateText).not.toHaveBeenCalled();
+    });
+
+    it('keeps transient pinned-version lookup errors retryable and strips synthetic sensitive DB details', async () => {
+      const syntheticSecret = 'SYNTHETIC_FAKE_TOKEN_84729';
+      const syntheticError = new Error(
+        `connection failed for postgresql://fake_user:${syntheticSecret}@internal-db.example:5432/app`,
+      );
+      const prismaMock = {
+        workflowVersion: {
+          findFirst: vi.fn().mockRejectedValue(syntheticError),
+        },
+      } as unknown as PrismaClient;
+
+      const rejectPendingExecutionPreflight = vi.fn();
+      const lifecycleMock = {
+        getExecutionLifecycleState: vi.fn().mockResolvedValue({
+          id: 'exec-lookup-err',
+          workspaceId: 'ws-1',
+          workflowId: 'wf-1',
+          workflowVersionId: 'ver-1',
+          status: ExecutionStatus.PENDING,
+          triggerType: 'MANUAL',
+          startedAt: null,
+          completedAt: null,
+          createdAt: new Date(),
+          input: {},
+          output: null,
+          error: null,
+        }),
+        rejectPendingExecutionPreflight,
+        startExecution: vi.fn(),
+      } as unknown as ExecutionLifecycleRepository;
+
+      const logs: { level: string; message: string; context?: Record<string, unknown> }[] = [];
+      const runner = new DeterministicWorkflowRunner({
+        prisma: prismaMock,
+        workerId: 'mock-worker',
+        lifecycleRepo: lifecycleMock,
+        logger: {
+          info: (message, context) =>
+            logs.push({ level: 'info', message, ...(context ? { context } : {}) }),
+          error: (message, context) =>
+            logs.push({ level: 'error', message, ...(context ? { context } : {}) }),
+        },
+      });
+
+      const caught = await processExecutionQueueJob(
+        { schemaVersion: 1, outboxEventId: 'evt-lookup-err', executionId: 'exec-lookup-err' },
+        {
+          runner,
+          executionLeaseDurationMs: 20_000,
+          logger: {
+            info: (message, context) =>
+              logs.push({ level: 'info', message, ...(context ? { context } : {}) }),
+            error: (message, context) =>
+              logs.push({ level: 'error', message, ...(context ? { context } : {}) }),
+          },
+        },
+      ).catch((e: unknown) => e);
+
+      expect(caught).toBeInstanceOf(RuntimePersistenceError);
+      expect(caught).not.toBeInstanceOf(UnrecoverableError);
+      expect((caught as RuntimePersistenceError).code).toBe('RUNTIME_PERSISTENCE_FAILED');
+      expect((caught as RuntimePersistenceError).cause).toBe(syntheticError);
+      expect((caught as RuntimePersistenceError).message).not.toContain(syntheticSecret);
+      expect((caught as RuntimePersistenceError).message).not.toContain('internal-db.example');
+      expect(JSON.stringify(logs)).not.toContain(syntheticSecret);
+      expect(JSON.stringify(logs)).not.toContain('fake_user');
+      expect(rejectPendingExecutionPreflight).not.toHaveBeenCalled();
+      expect(lifecycleMock.startExecution).not.toHaveBeenCalled();
+    });
+
+    it('sanitizes transient preflight failure persistence errors across runner errors and worker logs', async () => {
+      const unsupportedGraph: WorkflowGraph = {
+        nodes: [
+          { id: 'input-1', type: 'INPUT', position: { x: 0, y: 0 }, config: { fields: [] } },
+          {
+            id: 'output-1',
+            type: 'OUTPUT',
+            position: { x: 200, y: 0 },
+            config: { payloadMapping: { ok: { type: 'literal', value: true } } },
+          },
+        ],
+        edges: [{ id: 'e1', source: 'input-1', target: 'output-1' }],
+      };
+      const syntheticSecret = 'SYNTHETIC_DB_PASS_55190';
+      const syntheticDbErr = new Error(
+        `FATAL: password auth failed for synthetic_role:${syntheticSecret}@db-private.local:5432`,
+      );
+      const prismaMock = {
+        workflowVersion: {
+          findFirst: vi
+            .fn()
+            .mockResolvedValue({ id: 'ver-unsupported', definition: unsupportedGraph }),
+        },
+      } as unknown as PrismaClient;
+      const lifecycleMock = {
+        getExecutionLifecycleState: vi.fn().mockResolvedValue({
+          id: 'exec-preflight-sanitize',
+          workspaceId: 'ws-1',
+          workflowId: 'wf-1',
+          workflowVersionId: 'ver-unsupported',
+          status: ExecutionStatus.PENDING,
+          triggerType: 'MANUAL',
+          startedAt: null,
+          completedAt: null,
+          createdAt: new Date(),
+          input: {},
+          output: null,
+          error: null,
+        }),
+        rejectPendingExecutionPreflight: vi.fn().mockRejectedValue(syntheticDbErr),
+        startExecution: vi.fn(),
+      } as unknown as ExecutionLifecycleRepository;
+
+      const logs: { level: string; message: string; context?: Record<string, unknown> }[] = [];
+      const logger = {
+        info: (message: string, context?: Record<string, unknown>) =>
+          logs.push({ level: 'info', message, ...(context ? { context } : {}) }),
+        error: (message: string, context?: Record<string, unknown>) =>
+          logs.push({ level: 'error', message, ...(context ? { context } : {}) }),
+      };
+
+      const runner = new DeterministicWorkflowRunner({
+        prisma: prismaMock,
+        workerId: 'mock-worker',
+        lifecycleRepo: lifecycleMock,
+        logger,
+      });
+
+      const caught = await processExecutionQueueJob(
+        {
+          schemaVersion: 1,
+          outboxEventId: 'evt-preflight-sanitize',
+          executionId: 'exec-preflight-sanitize',
+        },
+        { runner, executionLeaseDurationMs: 20_000, logger },
+      ).catch((e: unknown) => e);
+
+      expect(caught).toBeInstanceOf(RuntimePersistenceError);
+      expect(caught).not.toBeInstanceOf(UnrecoverableError);
+      const runtimeErr = caught as RuntimePersistenceError;
+      expect(runtimeErr.code).toBe('RUNTIME_PERSISTENCE_FAILED');
+      expect(runtimeErr.message).toContain('exec-preflight-sanitize');
+      expect(runtimeErr.message).toContain('UNSUPPORTED_WORKFLOW_SHAPE');
+      expect(runtimeErr.message).not.toContain(syntheticSecret);
+      expect(runtimeErr.message).not.toContain('synthetic_role');
+      expect(runtimeErr.message).not.toContain('db-private.local');
+      expect(runtimeErr.secondaryFailure).toBe(syntheticDbErr);
+      expect(runtimeErr.cause).toBeInstanceOf(UnsupportedWorkflowShapeError);
+      expect(JSON.stringify(logs)).not.toContain(syntheticSecret);
+      expect(JSON.stringify(logs)).not.toContain('synthetic_role');
+      expect(JSON.stringify(logs)).not.toContain('db-private.local');
+    });
+
+    it('handles concurrent preflight rejection races and duplicate delivery after terminal rejection', async () => {
+      const unsupportedGraph: WorkflowGraph = {
+        nodes: [
+          { id: 'input-1', type: 'INPUT', position: { x: 0, y: 0 }, config: { fields: [] } },
+          {
+            id: 'output-1',
+            type: 'OUTPUT',
+            position: { x: 200, y: 0 },
+            config: { payloadMapping: { ok: { type: 'literal', value: true } } },
+          },
+        ],
+        edges: [{ id: 'e1', source: 'input-1', target: 'output-1' }],
+      };
+      const findFirst = vi
+        .fn()
+        .mockResolvedValue({ id: 'ver-unsupported', definition: unsupportedGraph });
+      const prismaMock = {
+        workflowVersion: { findFirst },
+      } as unknown as PrismaClient;
+
+      let status: ExecutionStatus = ExecutionStatus.PENDING;
+      const getExecutionLifecycleState = vi.fn().mockImplementation(async () => ({
+        id: 'exec-race-unit',
+        workspaceId: 'ws-1',
+        workflowId: 'wf-1',
+        workflowVersionId: 'ver-unsupported',
+        status,
+        triggerType: 'MANUAL',
+        startedAt: null,
+        completedAt: status === ExecutionStatus.FAILED ? new Date() : null,
+        createdAt: new Date(),
+        input: {},
+        output: null,
+        error: null,
+      }));
+      const rejectPendingExecutionPreflight = vi.fn().mockImplementation(async () => {
+        if (status !== ExecutionStatus.PENDING) {
+          throw new ExecutionTransitionConflictError(
+            'ALREADY_TERMINAL',
+            status,
+            ExecutionStatus.FAILED,
+            'Already rejected.',
+          );
+        }
+        status = ExecutionStatus.FAILED;
+        return {
+          execution: { id: 'exec-race-unit', status: ExecutionStatus.FAILED },
+          event: { id: 'ev-1', type: 'EXECUTION_FAILED' },
+        };
+      });
+      const lifecycleMock = {
+        getExecutionLifecycleState,
+        rejectPendingExecutionPreflight,
+        startExecution: vi.fn(),
+      } as unknown as ExecutionLifecycleRepository;
+      const nodeMock = { startNodeAttempt: vi.fn() } as unknown as NodeExecutionRepository;
+
+      const runnerA = new DeterministicWorkflowRunner({
+        prisma: prismaMock,
+        workerId: 'worker-a',
+        lifecycleRepo: lifecycleMock,
+        nodeRepo: nodeMock,
+      });
+      const runnerB = new DeterministicWorkflowRunner({
+        prisma: prismaMock,
+        workerId: 'worker-b',
+        lifecycleRepo: lifecycleMock,
+        nodeRepo: nodeMock,
+      });
+
+      const raceSettled = await Promise.allSettled([
+        runnerA.runExecution('exec-race-unit'),
+        runnerB.runExecution('exec-race-unit'),
+      ]);
+      const rejected = raceSettled.filter((s) => s.status === 'rejected');
+      const skipped = raceSettled.filter(
+        (s) => s.status === 'fulfilled' && s.value.outcome === 'rejected_admission',
+      );
+      expect(rejected).toHaveLength(1);
+      expect((rejected[0] as PromiseRejectedResult).reason).toBeInstanceOf(
+        UnsupportedWorkflowShapeError,
+      );
+      expect(skipped).toHaveLength(1);
+      expect((skipped[0] as PromiseFulfilledResult<unknown>).value).toMatchObject({
+        outcome: 'rejected_admission',
+        reason: 'ALREADY_TERMINAL',
+        executionId: 'exec-race-unit',
+        currentStatus: ExecutionStatus.FAILED,
+      });
+      expect(rejectPendingExecutionPreflight).toHaveBeenCalledTimes(2);
+
+      // Duplicate delivery after terminal FAILED skips before version lookup or rejection
+      findFirst.mockClear();
+      rejectPendingExecutionPreflight.mockClear();
+      const dup = await runnerA.runExecution('exec-race-unit');
+      expect(dup).toEqual({
+        outcome: 'rejected_admission',
+        reason: 'ALREADY_TERMINAL',
+        executionId: 'exec-race-unit',
+        currentStatus: ExecutionStatus.FAILED,
+      });
+      expect(findFirst).not.toHaveBeenCalled();
+      expect(rejectPendingExecutionPreflight).not.toHaveBeenCalled();
+      expect(nodeMock.startNodeAttempt).not.toHaveBeenCalled();
     });
   });
 });

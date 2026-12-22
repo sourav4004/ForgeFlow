@@ -11,14 +11,17 @@ import {
   RepositoryError,
   ResourceNotFoundError,
   ValidationFailedError,
+  WorkflowRuntimeUnsupportedError,
 } from '@flowforge/database';
 import type { Response } from 'express';
 
 export interface SanitizedHttpErrorBody {
   readonly statusCode: number;
   readonly error: string;
+  readonly code?: string;
   readonly message: string;
   readonly issues?: readonly {
+    readonly code?: string;
     readonly path: readonly (string | number)[];
     readonly message: string;
   }[];
@@ -38,6 +41,8 @@ function statusNameForCode(status: number): string {
       return 'Conflict';
     case HttpStatus.PAYLOAD_TOO_LARGE:
       return 'Payload Too Large';
+    case HttpStatus.UNPROCESSABLE_ENTITY:
+      return 'Unprocessable Entity';
     case HttpStatus.TOO_MANY_REQUESTS:
       return 'Too Many Requests';
     default:
@@ -60,6 +65,7 @@ export class SanitizedHttpExceptionFilter implements ExceptionFilter {
       const rawResponse = exception.getResponse();
 
       let message = exception.message || statusNameForCode(status);
+      let code: string | undefined;
       let issues: SanitizedHttpErrorBody['issues'];
 
       if (typeof rawResponse === 'string') {
@@ -71,6 +77,9 @@ export class SanitizedHttpExceptionFilter implements ExceptionFilter {
         } else if (Array.isArray(record['message']) && typeof record['message'][0] === 'string') {
           message = record['message'][0];
         }
+        if (typeof record['code'] === 'string' && record['code'].length > 0) {
+          code = record['code'];
+        }
         if (Array.isArray(record['issues'])) {
           issues = record['issues'] as SanitizedHttpErrorBody['issues'];
         }
@@ -79,6 +88,7 @@ export class SanitizedHttpExceptionFilter implements ExceptionFilter {
       const body: SanitizedHttpErrorBody = {
         statusCode: status,
         error: statusNameForCode(status),
+        ...(code ? { code } : {}),
         message,
         ...(issues ? { issues } : {}),
       };
@@ -88,10 +98,22 @@ export class SanitizedHttpExceptionFilter implements ExceptionFilter {
 
     if (exception instanceof RepositoryError) {
       let status = HttpStatus.INTERNAL_SERVER_ERROR;
-      if (exception instanceof ConflictError) {
+      let code: string | undefined;
+      let issues: SanitizedHttpErrorBody['issues'];
+
+      if (exception instanceof WorkflowRuntimeUnsupportedError) {
+        status = HttpStatus.UNPROCESSABLE_ENTITY;
+        code = exception.code;
+        if (exception.issues.length > 0) {
+          issues = exception.issues;
+        }
+      } else if (exception instanceof ConflictError) {
         status = HttpStatus.CONFLICT;
       } else if (exception instanceof ValidationFailedError) {
         status = HttpStatus.BAD_REQUEST;
+        if (exception.issues.length > 0) {
+          issues = exception.issues;
+        }
       } else if (exception instanceof AccessDeniedError) {
         status = HttpStatus.FORBIDDEN;
       } else if (exception instanceof ResourceNotFoundError) {
@@ -101,10 +123,9 @@ export class SanitizedHttpExceptionFilter implements ExceptionFilter {
       const body: SanitizedHttpErrorBody = {
         statusCode: status,
         error: statusNameForCode(status),
+        ...(code ? { code } : {}),
         message: exception.message,
-        ...(exception instanceof ValidationFailedError && exception.issues.length > 0
-          ? { issues: exception.issues }
-          : {}),
+        ...(issues ? { issues } : {}),
       };
       response.status(status).json(body);
       return;

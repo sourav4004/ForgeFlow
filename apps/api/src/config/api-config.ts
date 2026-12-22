@@ -222,6 +222,10 @@ export function loadAndValidateApiConfig(env: NodeJS.ProcessEnv = process.env): 
     errors,
   );
 
+  if (nodeEnv === 'production' && !requireOriginForCookiePost) {
+    errors.push('AUTH_REQUIRE_ORIGIN_FOR_COOKIE_POST cannot be false when NODE_ENV=production.');
+  }
+
   const authRateLimitTtlMs = parseIntegerInRange(
     env['AUTH_RATE_LIMIT_TTL_MS'],
     DEFAULT_RATE_LIMIT_TTL_MS,

@@ -101,6 +101,11 @@ The following architectural choices are explicitly marked as **OPEN** and await 
 - **Rationale**: External LLM requests are billable and cannot guarantee exactly-once remote execution. Persisting `REQUEST_STARTED` before transmission and `RESPONSE_STORED` before checkpoint completion prevents blind automatic replays after crashes, timeouts, or network drops, while keeping API keys and model IDs strictly inside the worker environment (`GEMINI_API_KEY`, `GEMINI_MODEL`).
 - **Trade-off**: Crashing between committing `REQUEST_STARTED` and transmitting the HTTP request yields a conservative `OUTCOME_UNKNOWN` requiring an intentional new execution rather than automatic retry. Client-side `AbortSignal` prevents further local writes on lease loss/timeout but cannot guarantee server-side cancellation.
 
+### Phase 3D-B.1 Addition — Shared Runtime Compatibility Gate, Atomic Preflight Rejection & Auth Origin Matrix
+
+- **Decision**: Centralize current linear execution compatibility in `@flowforge/workflow-core` (`validateWorkflowRuntimeCompatibility`, profile `linear-v1`), enforce it inside `ExecutionRepository.createExecutionRequest` strictly after authorization, tenant-scoped version lookup, and idempotent replay matching (HTTP `422` `WORKFLOW_RUNTIME_UNSUPPORTED`), add a dedicated `ExecutionLifecycleRepository.rejectPendingExecutionPreflight` (`PENDING -> FAILED` with `rejectionPhase: 'preflight'`) rather than broadly adding `FAILED` to `PERMITTED_EXECUTION_TRANSITIONS[PENDING]`, and enforce `OriginValidationGuard` across `register`, `login`, `refresh`, and `logout` with `AUTH_REQUIRE_ORIGIN_FOR_COOKIE_POST` locked `true` in production.
+- **Rationale**: Eliminates duplicated shape validation across web/API/worker, stops new unsupported executions from entering `PENDING` forever while still permitting valid DAG publication and legacy idempotent replay, resolves legacy `PENDING` executions deterministically without fabricating node results or weakening general state transitions, and closes CSRF/login-CSRF gaps on cookie-issuing auth endpoints without depending on CORS or an existing refresh cookie.
+
 ---
 
 ## 6. Change-Control Process

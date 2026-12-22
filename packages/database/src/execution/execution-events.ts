@@ -70,6 +70,7 @@ export interface BuildExecutionLifecycleEventPayloadInput {
   readonly workflowId: string;
   readonly workflowVersionId: string;
   readonly hasOutput?: boolean;
+  readonly rejectionPhase?: 'preflight';
   readonly error?: SanitizedExecutionFailureSummary;
 }
 
@@ -124,6 +125,7 @@ export function buildExecutionLifecycleEventPayload(
     workflowId: input.workflowId,
     workflowVersionId: input.workflowVersionId,
     ...(input.hasOutput !== undefined ? { hasOutput: input.hasOutput } : {}),
+    ...(input.rejectionPhase !== undefined ? { rejectionPhase: input.rejectionPhase } : {}),
     ...(input.error !== undefined ? { error: input.error } : {}),
   } as unknown as Prisma.InputJsonObject;
 }
