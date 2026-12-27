@@ -264,6 +264,11 @@ flowchart TD
 
 - **Execution Reliability & Authentication Hardening**: **COMPLETED** — Shared `validateWorkflowRuntimeCompatibility` in `@flowforge/workflow-core`, HTTP `422 WORKFLOW_RUNTIME_UNSUPPORTED` admission gate, atomic worker `PENDING -> FAILED` preflight rejection, hardened `OriginValidationGuard` across `register`/`login`/`refresh`/`logout` + production config lock, and frontend draft/version compatibility UI.
 
+### Phase 3E-A Status Update (2026-12-23)
+
+- **Document Ingestion & `pgvector` Retrieval Foundation (incl. 3E-A.1 Hardening)**: **IN PROGRESS** — `pgvector/pgvector:1.0.0-pg17-trixie`, `Document`/`DocumentChunk` `vector(768)` migration, private local storage with source-repo containment, pre-buffering upload RBAC & dynamic `DOCUMENT_MAX_BYTES` HTTP `413`, PDF page-count pre-check via `unpdf@3.1.0` `getDocumentProxy`, deterministic `2000`/`200` chunking, per-chunk `gemini-embedding-2` adapter with coordinated batch cancellation and redacted errors, final-attempt terminal failure semantics, batched multi-row vector inserts, exact cosine `DocumentRetrievalRepository`, workspace-keyed `/app/documents` UI, and opt-in `test:live-rag` script. Pending final review, local DB collation rebuild, and live `FLOWFORGE_LIVE_RAG=1` verification with a rotated worker-only Gemini key.
+- **Next Milestone — Phase 3E-B**: Integrate `DocumentRetrievalRepository` + `GeminiEmbeddingProvider` as a first-class `RAG` workflow node wired to the Gemini `LLM` node.
+
 ---
 
 ## 8. Critical Path Dependencies

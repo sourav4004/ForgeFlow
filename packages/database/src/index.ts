@@ -93,8 +93,13 @@ export {
   EXECUTION_REQUESTED_EVENT_TYPE,
   EXECUTION_REQUESTED_PAYLOAD_VERSION,
   buildExecutionRequestedOutboxPayload,
+  DOCUMENT_AGGREGATE_TYPE,
+  DOCUMENT_INGESTION_REQUESTED_EVENT_TYPE,
+  DOCUMENT_INGESTION_PAYLOAD_VERSION,
+  buildDocumentIngestionRequestedOutboxPayload,
   type ExecutionRequestedOutboxPayload,
   type BuildExecutionRequestedOutboxPayloadInput,
+  type DocumentIngestionRequestedOutboxPayload,
 } from './outbox/outbox-event-types.js';
 
 export {
@@ -274,6 +279,61 @@ export {
 } from './llm/llm-invocation-types.js';
 
 export { LlmInvocationRepository } from './llm/llm-invocation.repository.js';
+
+export {
+  DEFAULT_DOCUMENT_LEASE_DURATION_MS,
+  MIN_DOCUMENT_LEASE_DURATION_MS,
+  MAX_DOCUMENT_LEASE_DURATION_MS,
+  MAX_RETRIEVAL_TOP_K,
+  DEFAULT_RETRIEVAL_TOP_K,
+  DocumentLeaseConflictError,
+  type DocumentSummaryRecord,
+  type DocumentIngestionRecord,
+  type DocumentIngestionStateRecord,
+  type ExpiredDocumentScanCursor,
+  type ExpiredProcessingDocumentEntry,
+  type CreateDocumentWithOutboxInput,
+  type CreateDocumentWithOutboxResult,
+  type DocumentListOptions,
+  type ClaimDocumentIngestionResult,
+  type UpsertDocumentChunkInput,
+  type FinalizeDocumentReadyInput,
+  type MarkDocumentFailedInput,
+  type MarkExpiredDocumentRecoveryExhaustedInput,
+  type MarkExpiredDocumentRecoveryExhaustedResult,
+  type SearchSimilarChunksInput,
+  type RetrievedDocumentChunk,
+  type DocumentLeaseConflictReason,
+} from './document/document-types.js';
+
+export {
+  CHUNK_INSERT_BATCH_SIZE,
+  DOCUMENT_FINALIZE_TX_MAX_WAIT_MS,
+  DOCUMENT_FINALIZE_TX_TIMEOUT_MS,
+  DocumentRepository,
+  validateVectorLiteral,
+  validateDocumentLeaseDurationMs,
+} from './document/document.repository.js';
+
+export { DocumentRetrievalRepository } from './document/document-retrieval.repository.js';
+
+export {
+  DocumentStorageError,
+  detectSourceRepositoryRoot,
+  isPathInsideDirectory,
+  validateStorageRootPath,
+  LocalPrivateDocumentStorage,
+  type StorageRootValidationOptions,
+  type StoredDocumentArtifact,
+  type DocumentStorage,
+} from './storage/document-storage.js';
+
+export {
+  sanitizeDisplayFilename,
+  deriveDisplayName,
+  validateDocumentUploadBytes,
+  type ValidatedDocumentUploadMetadata,
+} from './storage/document-file-validation.js';
 
 export { ExecutionLifecycleRepository } from './execution/execution-lifecycle.js';
 

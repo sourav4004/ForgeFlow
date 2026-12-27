@@ -1558,13 +1558,63 @@ To maintain technical integrity and prevent false assumptions, verification evid
   - Historical `PENDING` executions created before Phase 3D-B.1 are NOT auto-mutated; inspect and safely drain them via the worker preflight path or a reviewed operator script after backup.
   - If repeated transient DB outages exhaust configured BullMQ retries during preflight rejection, the execution can remain `PENDING` while the BullMQ job sits in `failed` until a reconciliation sweep is added.
 
+### Milestone 3E-A — Secure Document Ingestion & Vector Retrieval Foundation (incl. 3E-A.1 Hardening)
+
+- **Date**: 2026-12-23
+- **Status**: `IN PROGRESS` (Hardening fixes implemented; pending final manual review, local collation rebuild, and live `FLOWFORGE_LIVE_RAG=1` verification with rotated key)
+- **Scope**: Implement workspace-scoped document upload, private local storage, PostgreSQL + `pgvector` persistence (`vector(768)`), transactional outbox dispatch (`DOCUMENT_INGESTION_REQUESTED`), BullMQ ingestion queue (`flowforge-document-ingestion`), local PDF/TXT/MD extraction (`unpdf@3.1.0`), deterministic page-aware chunking (`2000`/`200`), official `@google/genai` `gemini-embedding-2` adapter (per-chunk calls with bounded concurrency `3`, task-prefixed input text, no fallback to `gemini-embedding-001`), worker-side exact cosine retrieval repository (`DocumentRetrievalRepository`), `/app/documents` frontend Document Library, and Phase 3E-A.1 hardening (final-attempt terminal failure handling, `'skipped_failed'` outcome, workspace-keyed Document UI isolation, pre-buffering upload auth + dynamic `DOCUMENT_MAX_BYTES` HTTP `413`, batched multi-row vector inserts, coordinated embedding cancellation & secret redaction, PDF page-count pre-check + proxy cleanup, and repo-root storage containment).
+- **Files Created**:
+  - `packages/contracts/src/document/document-contracts.ts`, `packages/contracts/test/document-contracts.spec.ts`
+  - `packages/database/prisma/migrations/20261220140000_add_documents_and_pgvector/migration.sql`
+  - `packages/database/src/document/document-types.ts`, `document.repository.ts`, `document-retrieval.repository.ts`
+  - `packages/database/src/storage/document-storage.ts`, `document-file-validation.ts`
+  - `packages/database/test/document-storage.spec.ts`, `packages/database/test/integration/documents-pgvector.spec.ts`
+  - `apps/api/src/documents/document-upload.guards.ts`, `documents.service.ts`, `documents.controller.ts`, `documents.module.ts`, `apps/api/test/document-upload-guards.spec.ts`, `apps/api/test/integration/documents-api.spec.ts`
+  - `apps/worker/src/llm/gemini-embedding-provider.ts`
+  - `apps/worker/src/ingestion/document-extractor.ts`, `document-chunker.ts`, `document-ingestion-queue.ts`, `document-ingestion-relay.ts`, `document-ingestion-processor.ts`, `index.ts`
+  - `apps/worker/scripts/verify-live-rag-e2e.mjs` (`test:live-rag`)
+  - `apps/worker/test/document-ingestion.spec.ts`, `apps/worker/test/verify-live-rag-safety.spec.ts`, `apps/worker/test/integration/document-ingestion-pipeline.spec.ts`
+  - `apps/web/src/app/app/documents/page.tsx`, `apps/web/test/documents-page.spec.tsx`
+- **Files Modified**:
+  - `docker-compose.yml` & `.github/workflows/ci.yml` (`pgvector/pgvector:1.0.0-pg17-trixie`)
+  - `packages/contracts/src/index.ts`
+  - `packages/database/prisma/schema.prisma`, `src/client.ts`, `src/access/workspace-access.ts` (`document:read`, `document:upload`), `src/outbox/outbox-event-types.ts`, `src/index.ts`, `test/workspace-access.spec.ts`
+  - `apps/api/package.json` (`@types/multer@2.3.0`), `.env.example`, `src/app.module.ts`, `src/config/api-config.ts`, `src/database/database.module.ts`, `src/common/filters/http-exception.filter.ts`, `src/common/serializers/domain-serializers.ts`
+  - `apps/worker/package.json` (`unpdf@3.1.0`, `test:live-rag`), `.env.example`, `src/config/worker-config.ts`, `src/llm/index.ts`, `src/worker-service.ts`, `test/async-execution-pipeline.spec.ts`, `test/integration/async-outbox-bullmq.spec.ts`
+  - `apps/web/src/lib/api-client.ts`, `src/components/AppShell.tsx`, `src/components/ui.tsx`
+  - `pnpm-lock.yaml`
+  - Docs: `README.md`, `ARCHITECTURE.md`, `TECHNICAL_DECISIONS.md`, `DEVELOPMENT_PLAN.md`, `DEVELOPMENT_LOG.md`, `CHANGELOG.md`
+- **Verification**: `[AGENT-LOCAL]`
+  - R1–R9 independent-review corrections plus final reliability & CI stabilization (Fixes A–E) implemented:
+    - R1/R2/R6/R7/R8/R9 (accepted): `DocumentUploadPermissionGuard` reads `AuthenticatedRequest.actor` (redundant route-level `JwtAuthGuard` removed); duplicate chunk index/ID/dimension rejection + strict `INSERT` with inserted-row-count assertion; same-workspace upload/GET and manual-refresh/poll race fixes; segment-aware `isPathInsideDirectory`; explicit `assertTestDatabaseUrl`/`assertTestRedisUrl` in `verify-live-rag-e2e.mjs`; schema EOF blank line removed, queue-name collision check added, and configurable upload-size UI messaging aligned.
+    - Fix A (durable bounded recovery + targeted recovery corrections): `scheduleExpiredDocumentRecovery` checks authoritative PostgreSQL state + DB-clock `isLeaseActive`, treats retained Redis `completed`/`failed` jobs as non-proof of DB completion, inspects the **complete** bounded set of deterministic recovery job IDs (`doc-recover-${id}`, `-r2`, `-r3`, `DEFAULT_MAX_RECOVERY_CYCLES = 3`, `removeOnComplete`/`removeOnFail` retained 24h) before scheduling—returning `already_scheduled` if ANY non-terminal job exists, advancing strictly to `highestTerminalCycle + 1` (never restarting cycle 1 when an earlier terminal job was removed), and executing a single atomic locked transaction `markExpiredDocumentRecoveryExhausted` bound to the exact observed expired `(leaseOwner, leaseToken)` when the final bounded cycle is terminal (`RECOVERY_EXHAUSTED`, never overwriting `PENDING_INGESTION`, `READY`, `FAILED`, renewed leases, or replaced leases even if expired); recovery jobs (`isDocumentRecoveryJobId`) throw `DocumentRecoveryDeferredError` (or `UnrecoverableError` on final attempt) instead of falsely completing on `skipped_active_lease`.
+    - Fix B (fairness): Added keyset-paginated `findExpiredProcessingDocuments(limit, afterCursor)` ordered by `("leaseExpiresAt" ASC, "id" ASC)` and wrap-around cursor `expiredDocScanCursor` in `FlowForgeWorkerService`.
+    - Fix C (DB error sanitization): Added allowlisted cause-free `DocumentDatabaseError`, `DocumentRecoveryDeferredError`, `sanitizeWorkerQueueError`, and `safelyMarkDocumentFailed`, wrapping `claimDocumentForIngestion`, `markDocumentFailed`, `releaseDocumentLeaseForRetry`, `finalizeDocumentReadyWithChunks`, malformed `schemaVersion` messages, and the BullMQ worker callback boundary.
+    - Fix D (frontend test contention): Configured `maxWorkers: 2` in `apps/web/vitest.config.ts` (without increasing global timeouts, skipping tests, or disabling Turbo parallelism).
+    - Fix E (Redis test cleanup): Obliterated and closed `flowforge-doc-unused-${runSuffix}` in `async-outbox-bullmq.spec.ts` `finally` block after `recoveryService.stop()`.
+  - Complete Linux CI-equivalent pipeline verified inside an isolated disposable `--internal` Docker stack (`flowforge-3ea1c-iso-net`, no published ports, `node:26-bookworm-slim` v26.15.1 + `pnpm@12.16.1` + `OpenSSL 3.0.22`, `16` CPUs, `7,970,460 kB` RAM, Linux container FS without Windows/OneDrive bind mount, `pgvector/pgvector:1.0.0-pg17-trixie`, `redis:7.4-alpine`, removed cleanly afterward):
+    - `format:check`, `lint:root` (clean repo without temporary E2E script), `lint` (`6/6`), `db:validate`, `build` (`6/6`), `typecheck` (`9/9`), and all `6` package `typecheck:test` scripts passed (`exit 0`).
+    - Standard `pnpm run test` passed (`56/56` files, `1,073/1,073` tests, `exit 0`).
+    - Two consecutive uncached `pnpm exec turbo run test --force` runs passed (`56/56` files, `1,073/1,073` tests each, `exit 0`, `database` `1.06s`/`1.21s`, `api` `2.04s`/`2.39s`, `worker` `2.32s`/`2.57s`, `web` `8.05s`/`8.18s`).
+    - All `7/7` migrations applied cleanly (`db:migrate:status`: `up to date`, `vector 1.0.0`, `datcollversion = 2.41 === actual_version = 2.41`, `0` mismatched collations).
+    - **`127/127`** distinct live integration tests across `19` files passed **twice consecutively** (`@flowforge/database` `9`/`89` × 2, `@flowforge/worker` `5`/`21` × 2, `@flowforge/api` `5`/`17` × 2, all `exit 0`); deterministic cross-process E2E passed (`exit 0`); isolated Redis DB `/1` `DBSIZE` returned **`0` → `0`**; all `7` PostgreSQL tables had **`0`** residual rows. `test:live-rag` was NOT RUN per instructions.
+- **Known Limitations**:
+  - `FLOWFORGE_LIVE_RAG=1` real `gemini-embedding-2` API execution has NOT been run (requires confirmed revocation of the previously exposed key and a fresh rotated worker-only `GEMINI_API_KEY`).
+  - Existing local `flowforge_postgres_data` Docker volume retains an Alpine `musl` → Debian `glibc 2.41` collation version mismatch (`datcollversion = NULL` vs `2.41`) requiring a separately authorized `pg_dump -Fc` → clean Debian `initdb` volume → `pg_restore` rebuild (fresh CI containers initialize cleanly on Debian Trixie).
+  - Without a persistent PostgreSQL `recoveryAttempts` column (no migration introduced in this phase), bounded recovery cycle history lives in BullMQ/Redis (`removeOnComplete`/`removeOnFail` retained `24h` / `1,000` jobs). If Redis loses/evicts ALL recovery history across cycles `1..maxCycles` simultaneously while PostgreSQL remains expired `PROCESSING`, the scheduler cannot distinguish that from a fresh expired document and restarts at cycle `1`.
+  - **Windows-specific development limitation:** Controlled comparison confirmed all `56` files / `1,073` tests pass consistently in Linux container storage (`0.6s–8.2s` per package under uncached `turbo run test --force`), whereas parallel uncached `turbo run test --force` on Windows inside a OneDrive-synced directory experiences severe import IO contention (`database` `461.51s`, `api` `550.81s`), triggering `5s`/`10s` timeouts in `api`, `web`, and child-spawn `worker` tests even though packages pass individually.
+  - Scanned/image-only PDFs fail explicitly with `OCR_NOT_SUPPORTED` (no OCR).
+  - Local private filesystem storage (`FLOWFORGE_STORAGE_ROOT`) is single-host; source-repository containment applies when the `pnpm-workspace.yaml` marker is present (in standalone container images without the marker, absolute-path, non-symlink, traversal-free, and UUID-key protections apply). POSIX `0600`/`0700` modes are advisory on Windows (NTFS ACLs govern access).
+  - Exact parameterized cosine scan (`<=>`) is used rather than HNSW to guarantee 100% recall without small-dataset cross-tenant filter under-recall; changing embedding model or dimensions requires re-embedding all documents.
+  - Phase 3E-B (RAG workflow node and grounded Gemini generation) is not yet implemented.
+
 ---
 
 ## 4. Upcoming Work
 
-### Phase 3D-B+ — General DAG Execution, Branching, AI/MCP Nodes, Approvals & SSE Streaming
+### Phase 3E-B — RAG Retrieval Workflow Node & Grounded Generation
 
-- General DAG topological/parallel scheduling, `CONDITION` branching and joins, configurable node retry policies, LLM & MCP tool executors, `WAITING_FOR_APPROVAL` pause/resume + approval HTTP endpoints, and Redis Pub/Sub SSE event streaming.
+- Integrate `DocumentRetrievalRepository` + `GeminiEmbeddingProvider` as a real `RAG` workflow node wired to the existing Gemini `LLM` node, followed by general DAG topological/parallel scheduling, `CONDITION` branching and joins, configurable node retry policies, MCP tool executors, `WAITING_FOR_APPROVAL` pause/resume, and Redis Pub/Sub SSE event streaming.
 
 ---
 

@@ -1,4 +1,6 @@
 import { Injectable } from '@nestjs/common';
+import { DEFAULT_MAX_DOCUMENT_BYTES, DEFAULT_MAX_PDF_PAGES } from '@flowforge/contracts';
+import { DocumentStorageError, validateStorageRootPath } from '@flowforge/database';
 import { z } from 'zod';
 
 const MIN_JWT_SECRET_LENGTH = 32;
@@ -36,6 +38,9 @@ export interface ApiConfig {
   readonly requireOriginForCookiePost: boolean;
   readonly authRateLimitTtlMs: number;
   readonly authRateLimitMax: number;
+  readonly storageRoot: string | null;
+  readonly documentMaxBytes: number;
+  readonly documentMaxPdfPages: number;
 }
 
 const NodeEnvSchema = z.enum(['development', 'test', 'production']).default('development');
@@ -244,6 +249,38 @@ export function loadAndValidateApiConfig(env: NodeJS.ProcessEnv = process.env): 
     errors,
   );
 
+  const rawStorageRoot = env['FLOWFORGE_STORAGE_ROOT']?.trim() ?? '';
+  let storageRoot: string | null = null;
+  if (rawStorageRoot.length > 0) {
+    try {
+      storageRoot = validateStorageRootPath(rawStorageRoot);
+    } catch (error) {
+      errors.push(
+        error instanceof DocumentStorageError
+          ? error.message
+          : 'FLOWFORGE_STORAGE_ROOT is invalid.',
+      );
+    }
+  }
+
+  const documentMaxBytes = parseIntegerInRange(
+    env['DOCUMENT_MAX_BYTES'],
+    DEFAULT_MAX_DOCUMENT_BYTES,
+    1_024,
+    52_428_800,
+    'DOCUMENT_MAX_BYTES',
+    errors,
+  );
+
+  const documentMaxPdfPages = parseIntegerInRange(
+    env['DOCUMENT_MAX_PDF_PAGES'],
+    DEFAULT_MAX_PDF_PAGES,
+    1,
+    2_000,
+    'DOCUMENT_MAX_PDF_PAGES',
+    errors,
+  );
+
   if (errors.length > 0) {
     throw new Error(`Invalid FlowForge API configuration:\n- ${errors.join('\n- ')}`);
   }
@@ -262,6 +299,9 @@ export function loadAndValidateApiConfig(env: NodeJS.ProcessEnv = process.env): 
     requireOriginForCookiePost,
     authRateLimitTtlMs,
     authRateLimitMax,
+    storageRoot,
+    documentMaxBytes,
+    documentMaxPdfPages,
   });
 }
 

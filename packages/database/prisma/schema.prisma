@@ -56,6 +56,13 @@ enum LlmInvocationStatus {
   FAILED
 }
 
+enum DocumentStatus {
+  PENDING_INGESTION
+  PROCESSING
+  READY
+  FAILED
+}
+
 model User {
   id                String            @id @default(uuid())
   email             String            @unique
@@ -68,6 +75,7 @@ model User {
   assignedApprovals ApprovalRequest[] @relation("AssignedApprovals")
   actionedApprovals ApprovalRequest[] @relation("ActionedApprovals")
   authSessions      AuthSession[]
+  uploadedDocuments Document[]
 }
 
 model AuthSession {
@@ -98,6 +106,8 @@ model Workspace {
   members    WorkspaceMember[]
   workflows  Workflow[]
   executions Execution[]
+  documents  Document[]
+  chunks     DocumentChunk[]
 }
 
 model WorkspaceMember {
@@ -284,3 +294,58 @@ model LlmInvocation {
   @@index([nodeExecutionId])
 }
 
+model Document {
+  id                      String          @id @default(uuid())
+  workspaceId             String
+  uploadedById            String
+  displayName             String
+  originalFilename        String
+  mimeType                String
+  fileSizeBytes           Int
+  sha256                  String
+  storageKey              String          @unique
+  status                  DocumentStatus  @default(PENDING_INGESTION)
+  pageCount               Int?
+  extractedCharacterCount Int?
+  chunkCount              Int             @default(0)
+  embeddingModel          String?
+  embeddingDimensions     Int?
+  parserVersion           String?
+  failureCode             String?
+  failureMessage          String?
+  leaseOwner              String?
+  leaseToken              String?
+  leaseExpiresAt          DateTime?
+  createdAt               DateTime        @default(now())
+  updatedAt               DateTime        @updatedAt
+  completedAt             DateTime?
+  workspace               Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  uploadedBy              User            @relation(fields: [uploadedById], references: [id], onDelete: Restrict)
+  chunks                  DocumentChunk[]
+
+  @@index([workspaceId, status])
+  @@index([status, leaseExpiresAt])
+  @@index([workspaceId, createdAt])
+}
+
+model DocumentChunk {
+  id                  String                       @id
+  workspaceId         String
+  documentId          String
+  chunkIndex          Int
+  content             String
+  pageNumber          Int?
+  startOffset         Int?
+  endOffset           Int?
+  heading             String?
+  contentHash         String
+  embeddingModel      String
+  embeddingDimensions Int
+  embedding           Unsupported("vector(768)")
+  createdAt           DateTime                     @default(now())
+  workspace           Workspace                    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  document            Document                     @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, chunkIndex])
+  @@index([workspaceId, documentId])
+}

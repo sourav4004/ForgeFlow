@@ -10,6 +10,7 @@ import { LoadingState, StatusBadge } from './ui';
 const NAV_ITEMS = [
   { href: '/app', label: 'Overview', matchExact: true },
   { href: '/app/workflows', label: 'Workflows', matchExact: false },
+  { href: '/app/documents', label: 'Documents', matchExact: false },
   { href: '/app/executions', label: 'Executions', matchExact: false },
   { href: '/app/workspaces', label: 'Workspaces', matchExact: false },
 ] as const;

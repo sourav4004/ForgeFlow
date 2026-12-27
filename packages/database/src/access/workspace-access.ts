@@ -12,6 +12,8 @@ export type ActiveWorkspacePermission =
   | 'workflow:publish'
   | 'execution:read'
   | 'execution:start'
+  | 'document:read'
+  | 'document:upload'
   | 'approval:read'
   | 'approval:decide';
 
@@ -69,6 +71,8 @@ export const WORKSPACE_PERMISSION_MATRIX: Readonly<
   'workflow:publish': Object.freeze([WorkspaceRole.OWNER, WorkspaceRole.ADMIN]),
   'execution:read': Object.freeze([WorkspaceRole.OWNER, WorkspaceRole.ADMIN, WorkspaceRole.MEMBER]),
   'execution:start': Object.freeze([WorkspaceRole.OWNER, WorkspaceRole.ADMIN]),
+  'document:read': Object.freeze([WorkspaceRole.OWNER, WorkspaceRole.ADMIN, WorkspaceRole.MEMBER]),
+  'document:upload': Object.freeze([WorkspaceRole.OWNER, WorkspaceRole.ADMIN]),
   'approval:read': Object.freeze([WorkspaceRole.OWNER, WorkspaceRole.ADMIN, WorkspaceRole.MEMBER]),
   'approval:decide': Object.freeze([WorkspaceRole.OWNER, WorkspaceRole.ADMIN]),
   'workspace:members:manage': Object.freeze([]),

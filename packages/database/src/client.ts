@@ -8,6 +8,7 @@ import {
   ApprovalStatus,
   OutboxStatus,
   LlmInvocationStatus,
+  DocumentStatus,
   type User,
   type Workspace,
   type WorkspaceMember,
@@ -20,6 +21,7 @@ import {
   type OutboxEvent,
   type AuthSession,
   type LlmInvocation,
+  type Document,
 } from './generated/client/client.js';
 
 export interface CreatePrismaClientOptions {
@@ -52,6 +54,7 @@ export {
   ApprovalStatus,
   OutboxStatus,
   LlmInvocationStatus,
+  DocumentStatus,
 };
 
 export type {
@@ -67,4 +70,5 @@ export type {
   OutboxEvent,
   AuthSession,
   LlmInvocation,
+  Document,
 };

@@ -45,6 +45,8 @@ function statusNameForCode(status: number): string {
       return 'Unprocessable Entity';
     case HttpStatus.TOO_MANY_REQUESTS:
       return 'Too Many Requests';
+    case HttpStatus.SERVICE_UNAVAILABLE:
+      return 'Service Unavailable';
     default:
       return 'Internal Server Error';
   }
@@ -141,7 +143,10 @@ export class SanitizedHttpExceptionFilter implements ExceptionFilter {
       return;
     }
 
-    if (isBodyParserError(exception, 'entity.too.large', HttpStatus.PAYLOAD_TOO_LARGE)) {
+    if (
+      isBodyParserError(exception, 'entity.too.large', HttpStatus.PAYLOAD_TOO_LARGE) ||
+      hasErrorCode(exception, 'LIMIT_FILE_SIZE')
+    ) {
       const body: SanitizedHttpErrorBody = {
         statusCode: HttpStatus.PAYLOAD_TOO_LARGE,
         error: statusNameForCode(HttpStatus.PAYLOAD_TOO_LARGE),
@@ -170,4 +175,11 @@ function isBodyParserError(
   }
   const record = exception as { readonly type?: unknown; readonly status?: unknown };
   return record.type === expectedType || record.status === expectedStatus;
+}
+
+function hasErrorCode(exception: unknown, expectedCode: string): boolean {
+  if (typeof exception !== 'object' || exception === null) {
+    return false;
+  }
+  return (exception as { readonly code?: unknown }).code === expectedCode;
 }

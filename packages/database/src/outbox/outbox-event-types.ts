@@ -45,3 +45,27 @@ export function buildExecutionRequestedOutboxPayload(
 
   return payload as unknown as Prisma.InputJsonObject;
 }
+
+export const DOCUMENT_AGGREGATE_TYPE = 'Document' as const;
+export const DOCUMENT_INGESTION_REQUESTED_EVENT_TYPE = 'DOCUMENT_INGESTION_REQUESTED' as const;
+export const DOCUMENT_INGESTION_PAYLOAD_VERSION = 1 as const;
+
+/**
+ * Minimal identifier-only OutboxEvent payload for document ingestion.
+ * Intentionally excludes file bytes, text content, storage paths, API keys, and vectors.
+ */
+export interface DocumentIngestionRequestedOutboxPayload {
+  readonly schemaVersion: typeof DOCUMENT_INGESTION_PAYLOAD_VERSION;
+  readonly documentId: string;
+}
+
+export function buildDocumentIngestionRequestedOutboxPayload(input: {
+  readonly documentId: string;
+}): Prisma.InputJsonObject {
+  const payload: DocumentIngestionRequestedOutboxPayload = {
+    schemaVersion: DOCUMENT_INGESTION_PAYLOAD_VERSION,
+    documentId: input.documentId,
+  };
+
+  return payload as unknown as Prisma.InputJsonObject;
+}

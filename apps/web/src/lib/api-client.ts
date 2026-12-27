@@ -6,6 +6,10 @@ import type {
   CreateExecutionResponseDto,
   CreateWorkflowRequestDto,
   CreateWorkspaceRequestDto,
+  DocumentDetailDto,
+  DocumentListQueryDto,
+  DocumentListResponseDto,
+  DocumentUploadResponseDto,
   ExecutionDetailDto,
   ExecutionEventListQueryDto,
   ExecutionEventListResponseDto,
@@ -42,6 +46,7 @@ interface RequestOptions {
   readonly body?: unknown;
   readonly headers?: Record<string, string>;
   readonly authMode?: 'none' | 'bearer' | 'cookie';
+  readonly signal?: AbortSignal;
 }
 
 function buildQueryString(params: Record<string, string | number | undefined>): string {
@@ -471,6 +476,51 @@ export class FlowForgeApiClient {
     return tokenPayload;
   }
 
+  public async uploadDocument(
+    workspaceId: string,
+    file: File,
+    displayName?: string,
+  ): Promise<DocumentUploadResponseDto> {
+    const form = new FormData();
+    form.append('file', file);
+    if (displayName && displayName.trim().length > 0) {
+      form.append('displayName', displayName.trim());
+    }
+    return this.request<DocumentUploadResponseDto>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/documents`,
+      {
+        method: 'POST',
+        body: form,
+      },
+    );
+  }
+
+  public async listDocuments(
+    workspaceId: string,
+    query: Partial<DocumentListQueryDto> = {},
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<DocumentListResponseDto> {
+    const qs = buildQueryString({
+      limit: query.limit,
+      cursor: query.cursor,
+      status: query.status,
+    });
+    return this.request<DocumentListResponseDto>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/documents${qs}`,
+      {
+        method: 'GET',
+        ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+      },
+    );
+  }
+
+  public async getDocument(workspaceId: string, documentId: string): Promise<DocumentDetailDto> {
+    return this.request<DocumentDetailDto>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/documents/${encodeURIComponent(documentId)}`,
+      { method: 'GET' },
+    );
+  }
+
   private async request<TOutput>(path: string, options: RequestOptions): Promise<TOutput> {
     const authMode = options.authMode ?? 'bearer';
 
@@ -506,9 +556,10 @@ export class FlowForgeApiClient {
   }
 
   private async sendFetch(path: string, options: RequestOptions): Promise<Response> {
+    const isFormData = options.body instanceof FormData;
     const headers: Record<string, string> = {
       Accept: 'application/json',
-      ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(options.body !== undefined && !isFormData ? { 'Content-Type': 'application/json' } : {}),
       ...(options.headers ?? {}),
       ...(options.authMode === 'bearer' && this.accessToken
         ? { Authorization: `Bearer ${this.accessToken}` }
@@ -520,9 +571,15 @@ export class FlowForgeApiClient {
         method: options.method,
         credentials: 'include',
         headers,
-        ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+        ...(options.signal !== undefined ? { signal: options.signal } : {}),
+        ...(options.body !== undefined
+          ? { body: isFormData ? (options.body as FormData) : JSON.stringify(options.body) }
+          : {}),
       });
-    } catch {
+    } catch (error) {
+      if (options.signal?.aborted) {
+        throw error;
+      }
       throw new ApiClientError(
         0,
         'Network Error',

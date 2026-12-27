@@ -122,6 +122,9 @@ describe('Phase 3D-A Worker Config, Redis Safety, Queue Contracts, Relay & Consu
         databaseUrl: 'postgresql://user:secret@127.0.0.1:5432/flowforge_dev',
         redisUrl: 'redis://:redispass@127.0.0.1:6379/0',
         queueName: 'flowforge-executions',
+        ingestionQueueName: 'flowforge-document-ingestion',
+        storageRoot: null,
+        documentMaxPdfPages: 200,
         workerId: 'worker-node-01',
         concurrency: 8,
         outboxPollIntervalMs: 500,
@@ -132,6 +135,7 @@ describe('Phase 3D-A Worker Config, Redis Safety, Queue Contracts, Relay & Consu
         executionHeartbeatIntervalMs: 15_000,
         executionSweepIntervalMs: 10_000,
         llm: null,
+        embedding: null,
       });
 
       expect(redactConnectionUrl(config.databaseUrl)).toBe(
@@ -162,6 +166,15 @@ describe('Phase 3D-A Worker Config, Redis Safety, Queue Contracts, Relay & Consu
           DATABASE_URL: 'postgresql://postgres:pw@127.0.0.1:5432/flowforge_dev',
           REDIS_URL: 'redis://127.0.0.1:6379/0',
           FLOWFORGE_QUEUE_NAME: 'bad:queue name!',
+        }),
+      ).toThrow(WorkerConfigError);
+
+      expect(() =>
+        loadAndValidateWorkerConfig({
+          DATABASE_URL: 'postgresql://postgres:pw@127.0.0.1:5432/flowforge_dev',
+          REDIS_URL: 'redis://127.0.0.1:6379/0',
+          FLOWFORGE_QUEUE_NAME: 'shared-queue',
+          FLOWFORGE_INGESTION_QUEUE_NAME: 'shared-queue',
         }),
       ).toThrow(WorkerConfigError);
 

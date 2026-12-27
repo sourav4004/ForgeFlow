@@ -1,14 +1,24 @@
 import {
   createPrismaClient,
+  DocumentRepository,
   ExecutionLifecycleRepository,
   LlmInvocationRepository,
+  LocalPrivateDocumentStorage,
   NodeExecutionRepository,
   OutboxDeliveryRepository,
+  type ExpiredDocumentScanCursor,
   type PrismaClient,
 } from '@flowforge/database';
 import { Queue } from 'bullmq';
 import { redactConnectionUrl, type WorkerConfig } from './config/worker-config.js';
 import { ExecutionQueueWorker } from './consumer/execution-job-processor.js';
+import {
+  DocumentIngestionOutboxRelay,
+  DocumentIngestionProcessor,
+  DocumentIngestionQueueWorker,
+  scheduleExpiredDocumentRecovery,
+} from './ingestion/index.js';
+import { GeminiEmbeddingProvider, redactSensitiveText } from './llm/gemini-embedding-provider.js';
 import { GeminiLlmProvider } from './llm/gemini-provider.js';
 import { createBullMqConnectionOptions } from './queue/execution-queue-contracts.js';
 import { ExecutionOutboxRelay } from './relay/outbox-relay.js';
@@ -49,16 +59,22 @@ export function createStructuredWorkerLogger(): RuntimeLogger {
 export class FlowForgeWorkerService {
   private readonly prisma: PrismaClient;
   private readonly queue: Queue;
+  private readonly ingestionQueue: Queue;
   private readonly relay: ExecutionOutboxRelay;
+  private readonly ingestionRelay: DocumentIngestionOutboxRelay;
   private readonly consumer: ExecutionQueueWorker;
+  private readonly ingestionConsumer: DocumentIngestionQueueWorker;
   private readonly lifecycleRepo: ExecutionLifecycleRepository;
+  private readonly documentRepo: DocumentRepository;
   private readonly runner: DeterministicWorkflowRunner;
+  private readonly ingestionProcessor: DocumentIngestionProcessor;
   private readonly logger: RuntimeLogger;
   private readonly config: WorkerConfig;
 
   private running = false;
   private sweepTimer: NodeJS.Timeout | null = null;
   private inflightSweep: Promise<number> | null = null;
+  private expiredDocScanCursor: ExpiredDocumentScanCursor | null = null;
 
   constructor(config: WorkerConfig, logger: RuntimeLogger = createStructuredWorkerLogger()) {
     this.config = config;
@@ -67,7 +83,9 @@ export class FlowForgeWorkerService {
     const connection = createBullMqConnectionOptions(config.redisUrl);
 
     this.queue = new Queue(config.queueName, { connection });
+    this.ingestionQueue = new Queue(config.ingestionQueueName, { connection });
     this.lifecycleRepo = new ExecutionLifecycleRepository(this.prisma);
+    this.documentRepo = new DocumentRepository(this.prisma);
     const nodeRepo = new NodeExecutionRepository(this.prisma);
     const llmInvocationRepo = new LlmInvocationRepository(this.prisma);
     const outboxRepo = new OutboxDeliveryRepository(this.prisma);
@@ -76,6 +94,16 @@ export class FlowForgeWorkerService {
           apiKey: config.llm.apiKey,
           model: config.llm.model,
         })
+      : null;
+    const embeddingProvider = config.embedding
+      ? new GeminiEmbeddingProvider({
+          apiKey: config.embedding.apiKey,
+          model: config.embedding.model,
+          dimensions: config.embedding.dimensions,
+        })
+      : null;
+    const documentStorage = config.storageRoot
+      ? new LocalPrivateDocumentStorage(config.storageRoot)
       : null;
 
     this.runner = new DeterministicWorkflowRunner({
@@ -89,9 +117,31 @@ export class FlowForgeWorkerService {
       logger: this.logger,
     });
 
+    this.ingestionProcessor = new DocumentIngestionProcessor({
+      workerId: config.workerId,
+      documentRepo: this.documentRepo,
+      storage: documentStorage,
+      embeddingProvider,
+      leaseDurationMs: config.executionLeaseDurationMs,
+      maxPdfPages: config.documentMaxPdfPages,
+      embeddingTimeoutMs: config.embedding?.requestTimeoutMs ?? 30_000,
+      logger: this.logger,
+    });
+
     this.relay = new ExecutionOutboxRelay({
       outboxRepo,
       queue: this.queue,
+      leaseOwner: config.workerId,
+      batchSize: config.outboxBatchSize,
+      leaseDurationMs: config.outboxLeaseDurationMs,
+      maxAttempts: config.outboxMaxAttempts,
+      pollIntervalMs: config.outboxPollIntervalMs,
+      logger: this.logger,
+    });
+
+    this.ingestionRelay = new DocumentIngestionOutboxRelay({
+      outboxRepo,
+      queue: this.ingestionQueue,
       leaseOwner: config.workerId,
       batchSize: config.outboxBatchSize,
       leaseDurationMs: config.outboxLeaseDurationMs,
@@ -110,6 +160,15 @@ export class FlowForgeWorkerService {
       recoverExpiredLease: true,
       logger: this.logger,
     });
+
+    this.ingestionConsumer = new DocumentIngestionQueueWorker({
+      queueName: config.ingestionQueueName,
+      connection,
+      processor: this.ingestionProcessor,
+      concurrency: Math.min(config.concurrency, 2),
+      leaseDurationMs: config.executionLeaseDurationMs,
+      logger: this.logger,
+    });
   }
 
   public async start(): Promise<void> {
@@ -119,21 +178,33 @@ export class FlowForgeWorkerService {
 
     await this.prisma.$queryRaw`SELECT 1`;
     await this.queue.waitUntilReady();
+    await this.ingestionQueue.waitUntilReady();
     await this.consumer.waitUntilReady();
+    await this.ingestionConsumer.waitUntilReady();
 
     this.running = true;
     this.relay.start();
+    this.ingestionRelay.start();
     this.scheduleNextSweep(this.config.executionSweepIntervalMs);
 
     this.logger.info('FlowForge async worker started', {
       workerId: this.config.workerId,
       queueName: this.config.queueName,
+      ingestionQueueName: this.config.ingestionQueueName,
       concurrency: this.config.concurrency,
       database: redactConnectionUrl(this.config.databaseUrl),
       redis: redactConnectionUrl(this.config.redisUrl),
       llmEnabled: this.config.llm !== null,
+      embeddingEnabled: this.config.embedding !== null,
+      storageConfigured: this.config.storageRoot !== null,
       ...(this.config.llm
         ? { llmProvider: this.config.llm.provider, llmModel: this.config.llm.model }
+        : {}),
+      ...(this.config.embedding
+        ? {
+            embeddingModel: this.config.embedding.model,
+            embeddingDimensions: this.config.embedding.dimensions,
+          }
         : {}),
     });
   }
@@ -146,11 +217,14 @@ export class FlowForgeWorkerService {
     }
 
     await this.relay.stop();
+    await this.ingestionRelay.stop();
     if (this.inflightSweep !== null) {
       await this.inflightSweep;
     }
     await this.consumer.close();
+    await this.ingestionConsumer.close();
     await this.queue.close();
+    await this.ingestionQueue.close();
     await this.prisma.$disconnect();
 
     this.logger.info('FlowForge async worker stopped cleanly', {
@@ -183,7 +257,7 @@ export class FlowForgeWorkerService {
         .catch((err) => {
           this.logger.error('Expired execution lease sweep failed', {
             workerId: this.config.workerId,
-            error: err instanceof Error ? err.message : String(err),
+            error: redactSensitiveText(err instanceof Error ? err.message : String(err)),
           });
         })
         .finally(() => {
@@ -213,7 +287,63 @@ export class FlowForgeWorkerService {
         this.logger.error('Expired execution recovery failed', {
           executionId,
           workerId: this.config.workerId,
-          error: err instanceof Error ? err.message : String(err),
+          error: redactSensitiveText(err instanceof Error ? err.message : String(err)),
+        });
+      }
+    }
+
+    const expiredDocPageSize = 10;
+    let expiredDocs = await this.documentRepo.findExpiredProcessingDocuments(
+      expiredDocPageSize,
+      this.expiredDocScanCursor,
+    );
+    if (expiredDocs.length === 0 && this.expiredDocScanCursor !== null) {
+      this.expiredDocScanCursor = null;
+      expiredDocs = await this.documentRepo.findExpiredProcessingDocuments(
+        expiredDocPageSize,
+        null,
+      );
+    }
+
+    if (expiredDocs.length === expiredDocPageSize) {
+      const last = expiredDocs[expiredDocs.length - 1]!;
+      this.expiredDocScanCursor = {
+        leaseExpiresAt: last.leaseExpiresAt,
+        id: last.id,
+      };
+    } else {
+      this.expiredDocScanCursor = null;
+    }
+
+    for (const entry of expiredDocs) {
+      try {
+        const result = await scheduleExpiredDocumentRecovery({
+          queue: this.ingestionQueue,
+          documentRepo: this.documentRepo,
+          documentId: entry.id,
+          workerId: this.config.workerId,
+          leaseDurationMs: this.config.executionLeaseDurationMs,
+        });
+        if (result.action === 'scheduled') {
+          recoveredCount += 1;
+          this.logger.info('Scheduled bounded BullMQ recovery job for expired document lease', {
+            documentId: entry.id,
+            jobId: result.jobId,
+            cycle: result.cycle,
+            workerId: this.config.workerId,
+          });
+        } else if (result.action === 'exhausted_marked_failed') {
+          this.logger.error('Marked expired document FAILED after exhausting recovery cycles', {
+            documentId: entry.id,
+            cycles: result.cycles,
+            workerId: this.config.workerId,
+          });
+        }
+      } catch (err) {
+        this.logger.error('Expired document ingestion recovery scheduling failed', {
+          documentId: entry.id,
+          workerId: this.config.workerId,
+          error: redactSensitiveText(err instanceof Error ? err.message : String(err)),
         });
       }
     }

@@ -2,7 +2,7 @@
 
 Multi-tenant workflow automation platform built in TypeScript, combining strict Zod graph contracts, static DAG publish-readiness verification, transactional PostgreSQL 17 persistence, and a deterministic worker runtime.
 
-## What Works Today (Phase 3A + 3B-A + 3B-B + 3C + 3D-A + 3D-B + 3D-B.1)
+## What Works Today (Phase 3A + 3B-A + 3B-B + 3C + 3D-A + 3D-B + 3D-B.1 + 3E-A)
 
 - **Functional Web Console & Visual Editor (`@flowforge/web`, Phase 3C + 3D-A)**: Next.js 16 + React 19 application on port `3000` integrated with `@flowforge/api`, `@flowforge/contracts`, and `@flowforge/workflow-core`:
   - **Authentication & Sessions**: Registration (`/register`), login (`/login`), and sign-out backed by short-lived in-memory access JWTs + `HttpOnly` refresh cookies (`credentials: 'include'`), single-flight concurrent `/auth/refresh` deduplication on page reload/`401` retry, protected `/app/*` routes, and safe internal redirect normalization.
@@ -22,13 +22,18 @@ Multi-tenant workflow automation platform built in TypeScript, combining strict 
   - `ExecutionQueueWorker` consumes BullMQ jobs, validates job payloads (`UnrecoverableError` on malformed/deterministic/`EXECUTION_LEASE_LOST` failures), and invokes `DeterministicWorkflowRunner` with continuous `ExecutionLeaseHeartbeat` renewal (`EXECUTION_HEARTBEAT_INTERVAL_MS` < `EXECUTION_LEASE_DURATION_MS`) and mandatory DB-clock execution lease fencing (`leaseOwner`, `leaseToken`, `leaseExpiresAt > NOW()`) on every node checkpoint write, event append, and terminal transition — reloading authoritative `WorkflowVersion.definition` directly from PostgreSQL and skipping duplicate deliveries safely.
   - Periodic expired-lease sweep reclaims crashed `RUNNING` executions (`EXECUTION_LEASE_RECLAIMED`) and resumes from persisted `COMPLETED` node checkpoints while retrying failed/in-progress node attempts and fencing stale workers.
 - **LLM Integration (Phase 3D-B, Gemini via `@google/genai@3.11.1`)**: Worker-only Interactions API adapter (`store: false`, `stream: false`, `automatic_continuation: false`, `retries: { strategy: 'none' }`, `maxRetries: 0`, bounded timeout + `AbortSignal`), strict Gemini-only `LlmNodeConfigSchema` (model ID and API key strictly excluded from workflow configs and API responses), additive `LlmInvocation` ledger (`20261219120000_add_llm_invocation_ledger`) enforcing `@@unique([executionId, nodeId])` and lease-fenced `REQUEST_STARTED -> RESPONSE_STORED -> COMPLETED | OUTCOME_UNKNOWN | FAILED` transitions so ambiguous timeouts/crashes never silently auto-repeat billable calls, linear shapes `INPUT -> LLM -> OUTPUT` and `INPUT -> TRANSFORM -> LLM -> OUTPUT`, and visual editor / safe plain-text response & token usage views.
+- **Secure Document Ingestion & Vector Retrieval Foundation (Phase 3E-A, IN PROGRESS — `pgvector 1.0.0` + `gemini-embedding-2`)**:
+  - **PostgreSQL + `pgvector`**: Upgraded Docker Compose and CI to `pgvector/pgvector:1.0.0-pg17-trixie` (`vector 1.0.0`), adding `20261220140000_add_documents_and_pgvector` (`DocumentStatus`, `Document`, `DocumentChunk` with `vector(768)` and `CHECK ("embeddingDimensions" = 768)`). Existing local Alpine volumes require a clean `pg_dump -Fc` → Debian `initdb` → `pg_restore` rebuild (do not blindly refresh collation versions).
+  - **Private Storage & API**: `POST /api/v1/workspaces/:workspaceId/documents` (`HTTP 202`, `OWNER`/`ADMIN`), `GET .../documents`, and `GET .../documents/:documentId` (`OWNER`/`ADMIN`/`MEMBER`). Authorizes upload RBAC and storage readiness (`503`) before buffering multipart bytes, streams with configured `DOCUMENT_MAX_BYTES` (`10 MiB` default, returning `413` on oversize), validates optional `displayName`, extensions (`.pdf`, `.txt`, `.md`), MIME, executable/archive signatures, `%PDF-` magic bytes, and strict UTF-8, stores random UUID `.bin` files under `FLOWFORGE_STORAGE_ROOT` (outside the detected source repository) with compensating disk cleanup on DB failure, and never exposes `storageKey`, disk paths, API keys, or vectors.
+  - **Async Worker Pipeline & Retrieval**: `DOCUMENT_INGESTION_REQUESTED` outbox rows dispatch through `DocumentIngestionOutboxRelay` -> BullMQ (`flowforge-document-ingestion`) -> `DocumentIngestionProcessor` (DB-clock lease fencing, distinct `skipped_ready`/`skipped_failed` outcomes, `unpdf@3.1.0` `getDocumentProxy` page-count pre-check up to `200` pages + proxy cleanup rejecting scanned PDFs with `OCR_NOT_SUPPORTED`, deterministic `2000`/`200` chunking, worker-only `@google/genai` `gemini-embedding-2` embedding **one chunk per call** at concurrency `3` with task-prefixed text, coordinated batch cancellation, redacted errors, and no `gemini-embedding-001` fallback) -> batched multi-row parameterized chunk upsert (`50` rows/query, `15s` tx timeout) + `READY`. Retryable failures release to `PENDING_INGESTION` while retries remain and transition directly `PROCESSING -> FAILED` on the final BullMQ attempt. `DocumentRetrievalRepository` executes exact parameterized cosine distance (`<=>`) strictly scoped by `workspaceId`, `status = 'READY'`, `embeddingModel`, and `embeddingDimensions = 768` (changing model/dimensions requires re-embedding all documents).
+  - **Frontend Document Library**: Workspace-keyed `/app/documents` view cancels obsolete requests on workspace switch, validates uploads, shows status badges (`PENDING_INGESTION`/`PROCESSING`/`READY`/`FAILED`), page/chunk counts, bounded polling stopping on terminal status, and `MEMBER` read-only enforcement.
 - **Execution Reliability & Authentication Hardening (Phase 3D-B.1)**:
   - Shared deterministic runtime compatibility validator (`validateWorkflowRuntimeCompatibility` in `@flowforge/workflow-core`, profile `linear-v1`) separating structural validity, publish readiness, and runtime compatibility (`INPUT -> TRANSFORM -> OUTPUT`, `INPUT -> LLM -> OUTPUT`, `INPUT -> TRANSFORM -> LLM -> OUTPUT`). Publishing valid unsupported graphs remains allowed.
   - Admission-time HTTP `422` (`code: 'WORKFLOW_RUNTIME_UNSUPPORTED'`) in `ExecutionRepository.createExecutionRequest` after auth, tenant-scoped `WorkflowVersion` lookup, and idempotent replay checks (zero `Execution`/`OutboxEvent` rows, idempotency key not consumed, legacy idempotent replays preserved).
   - Defensive worker preflight transition (`ExecutionLifecycleRepository.rejectPendingExecutionPreflight`, strictly `PENDING -> FAILED` with sanitized error and single `EXECUTION_FAILED` event, `rejectionPhase: 'preflight'`) so legacy/pre-existing unsupported executions never remain `PENDING` indefinitely while active/terminal rows remain protected and transient DB outages remain retryable.
   - Consistent `OriginValidationGuard` protection across `POST /api/v1/auth/{register,login,refresh,logout}` with strict normalized origin matching, no `Referer` override of untrusted `Origin`, mandatory origin checks in production (no refresh-cookie bypass), and startup rejection of `AUTH_REQUIRE_ORIGIN_FOR_COOKIE_POST=false` when `NODE_ENV=production`.
   - Frontend editor and execution launcher reuse `validateWorkflowRuntimeCompatibility` to distinguish `Invalid Draft`, `Publish Ready`, `Runtime Compatible`, and `Runtime Unsupported` independently for drafts and selected immutable versions, displaying HTTP `422` codes and actual replayed execution statuses.
-- **Deferred to Phase 3D-C+ & Phase 4**: General DAG branching/parallelism (`CONDITION`), join synchronization, automatic node retry policies, MCP tool execution, approval HTTP endpoints and `WAITING_FOR_APPROVAL` pause-resume, workspace member invitations, Redis Pub/Sub SSE streaming (current UI uses bounded polling), Redis-backed API rate limiting, and full React Flow (`@xyflow/react`) 7-node visual canvas + approval decision UI.
+- **Deferred to Phase 3E-B+ & Phase 4**: RAG workflow node & grounded generation (Phase 3E-B), OCR for scanned PDFs, S3-compatible object storage, general DAG branching/parallelism (`CONDITION`), join synchronization, automatic node retry policies, MCP tool execution, approval HTTP endpoints and `WAITING_FOR_APPROVAL` pause-resume, workspace member invitations, Redis Pub/Sub SSE streaming, Redis-backed API rate limiting, and full React Flow (`@xyflow/react`) 7-node visual canvas.
 
 ## Architecture Overview
 
@@ -79,7 +84,7 @@ pnpm install --frozen-lockfile
 docker compose up -d
 ```
 
-`docker compose up -d` starts `flowforge-postgres` (`postgres:17-alpine`, `127.0.0.1:5432`) and `flowforge-redis` (`redis:7.4-alpine`, `127.0.0.1:6379`, configured with `--appendonly yes --maxmemory-policy noeviction` for BullMQ safety).
+`docker compose up -d` starts `flowforge-postgres` (`pgvector/pgvector:1.0.0-pg17-trixie`, `127.0.0.1:5432`) and `flowforge-redis` (`redis:7.4-alpine`, `127.0.0.1:6379`, configured with `--appendonly yes --maxmemory-policy noeviction` for BullMQ safety). Before upgrading an existing volume from Alpine Postgres to Debian `pgvector`, take binary `pg_dump -Fc` backups of `flowforge_dev` and `flowforge_test`.
 
 Deploy migrations once to the local disposable development database (`flowforge_dev`):
 
@@ -211,7 +216,7 @@ pnpm --filter @flowforge/web start
 
 - **Language & Runtime**: TypeScript `6.0.3` (strict mode, NodeNext ESM), Node.js `26.x`
 - **Monorepo & Build**: pnpm `12.16.1` workspaces, Turborepo `2.11.10`, ESLint `10`, Prettier `3.9`
-- **Database, Queue & ORM**: PostgreSQL `17` (`postgres:17-alpine`), Redis `7.4` (`redis:7.4-alpine`), BullMQ `6.7.16`, Prisma ORM `7.9.1` (`@prisma/adapter-pg`)
+- **Database, Queue & ORM**: PostgreSQL `17` (`pgvector/pgvector:1.0.0-pg17-trixie`, `vector 1.0.0`), Redis `7.4` (`redis:7.4-alpine`), BullMQ `6.7.16`, Prisma ORM `7.9.1` (`@prisma/adapter-pg`)
 - **Validation & Testing**: Zod `4`, Vitest `5.1`, Supertest
 - **Application Scaffolds**: NestJS `12.3.2` (`apps/api`), Next.js `16.4.5` + React `19.3.1` (`apps/web`)
 - **CI/CD**: GitHub Actions ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)) with PostgreSQL 17 and Redis 7.4 service containers
@@ -251,6 +256,22 @@ pnpm --filter @flowforge/worker test:live-llm
 - **Token Usage & Privacy**: Only `output_text`, interaction ID, status, and returned `usage` token counts (`total_input_tokens`, `total_output_tokens`, `total_tokens`) are persisted — never thought traces, API keys, or duplicated raw prompts. Unavailable usage fields are omitted rather than fabricated.
 - **Ambiguous Outcome & Cost Safety**: `LlmInvocation` records `REQUEST_STARTED` before sending the HTTP request. If a worker crashes after persisting `RESPONSE_STORED`, recovery reuses the stored result without calling Gemini again. If a crash, timeout (`408`/`504`/local), disconnect, or abort leaves the invocation in `REQUEST_STARTED` (including a conservative false-unknown window between DB write and HTTP transmission), automatic replay is disabled and the execution fails with `LLM_OUTCOME_UNKNOWN`. A local `AbortSignal` does not guarantee Google stopped server-side processing. Start a new execution to make an intentional fresh model call.
 - **Limitations**: Single-request stateless text generation only (no streaming, tool/function calling, grounding, code execution, MCP tools, or multi-turn agent loops).
+
+### Document Ingestion & Opt-In Live RAG E2E (Phase 3E-A)
+
+Configure a shared absolute directory outside the repository via `FLOWFORGE_STORAGE_ROOT` on both `@flowforge/api` and `@flowforge/worker` (optional limits: `DOCUMENT_MAX_BYTES` default `10 MiB`, `DOCUMENT_MAX_PDF_PAGES` default `200`). Embedding credentials (`GEMINI_API_KEY`, `GEMINI_MODEL`, optional `GEMINI_EMBEDDING_MODEL=gemini-embedding-2`, `GEMINI_EMBEDDING_DIMENSIONS=768`) stay worker-only.
+
+```powershell
+$env:FLOWFORGE_LIVE_RAG="1"
+$env:GEMINI_API_KEY="<your-local-rotated-gemini-api-key>"
+$env:GEMINI_MODEL="<supported-gemini-model>"
+$env:FLOWFORGE_TEST_DATABASE_URL="postgresql://postgres:flowforge_disposable_local_dev_only@127.0.0.1:5432/flowforge_test?schema=public"
+$env:FLOWFORGE_TEST_REDIS_URL="redis://127.0.0.1:6379/1"
+pnpm run build
+pnpm --filter @flowforge/worker test:live-rag
+```
+
+- **Known Limits**: Text-based PDF/TXT/MD only (scanned PDFs fail with `OCR_NOT_SUPPORTED`). Exact cosine scan (`<=>`) avoids cross-tenant small-dataset HNSW filter under-recall; changing model or dimensions requires re-embedding all documents. Retryable provider errors (`429`, `5xx`, timeout) release the document lease for bounded BullMQ retry (`attempts: 3`, exponential backoff). Local filesystem storage is single-host until an S3-compatible `DocumentStorage` adapter is added.
 
 For full per-suite methodology and CI pipeline steps, see [ARCHITECTURE.md](./ARCHITECTURE.md) and [`.github/workflows/ci.yml`](./.github/workflows/ci.yml).
 

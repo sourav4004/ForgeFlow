@@ -1,6 +1,7 @@
 import { Global, Module, type Provider } from '@nestjs/common';
 import {
   AuthRepository,
+  DocumentRepository,
   ExecutionEventRepository,
   ExecutionRepository,
   NodeExecutionRepository,
@@ -32,6 +33,7 @@ function createRepositoryProvider<TRepository>(
     createRepositoryProvider(ExecutionRepository),
     createRepositoryProvider(ExecutionEventRepository),
     createRepositoryProvider(NodeExecutionRepository),
+    createRepositoryProvider(DocumentRepository),
   ],
   exports: [
     PrismaService,
@@ -42,6 +44,7 @@ function createRepositoryProvider<TRepository>(
     ExecutionRepository,
     ExecutionEventRepository,
     NodeExecutionRepository,
+    DocumentRepository,
   ],
 })
 export class DatabaseModule {}

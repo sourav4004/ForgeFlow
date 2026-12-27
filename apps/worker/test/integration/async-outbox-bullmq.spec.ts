@@ -844,6 +844,7 @@ describe('Phase 3D-A Async Execution Engine E2E (Live PostgreSQL 17 + Redis/Bull
       data: { leaseExpiresAt: new Date(Date.now() - 10_000) },
     });
 
+    const unusedIngestionQueueName = `flowforge-doc-unused-${runSuffix}`;
     const recoveryService = new FlowForgeWorkerService({
       nodeEnv: 'test',
       databaseUrl,
@@ -858,7 +859,11 @@ describe('Phase 3D-A Async Execution Engine E2E (Live PostgreSQL 17 + Redis/Bull
       executionLeaseDurationMs: 30_000,
       executionHeartbeatIntervalMs: 10_000,
       executionSweepIntervalMs: 15_000,
+      ingestionQueueName: unusedIngestionQueueName,
+      storageRoot: null,
+      documentMaxPdfPages: 200,
       llm: null,
+      embedding: null,
     });
 
     try {
@@ -916,6 +921,14 @@ describe('Phase 3D-A Async Execution Engine E2E (Live PostgreSQL 17 + Redis/Bull
       ).rejects.toThrow(ExecutionTransitionConflictError);
     } finally {
       await recoveryService.stop();
+      const cleanupQueue = new Queue(unusedIngestionQueueName, {
+        connection: createBullMqConnectionOptions(redisUrl),
+      });
+      try {
+        await cleanupQueue.obliterate({ force: true }).catch(() => undefined);
+      } finally {
+        await cleanupQueue.close().catch(() => undefined);
+      }
     }
   });
 

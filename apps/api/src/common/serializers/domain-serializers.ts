@@ -1,6 +1,7 @@
 import type {
   ContractJsonValue,
   CreateExecutionResponseDto,
+  DocumentSummaryDto,
   ExecutionDetailDto,
   ExecutionEventDto,
   ExecutionSummaryDto,
@@ -17,6 +18,7 @@ import type {
 import type {
   AccessibleWorkspaceSummary,
   CreateExecutionRequestResult,
+  DocumentSummaryRecord,
   ExecutionDetail,
   ExecutionEventRecord,
   ExecutionSummary,
@@ -176,5 +178,33 @@ export function serializeNodeExecutionSummary(
     completedAt: nodeExecution.completedAt ? nodeExecution.completedAt.toISOString() : null,
     createdAt: nodeExecution.createdAt.toISOString(),
     updatedAt: nodeExecution.updatedAt.toISOString(),
+  };
+}
+
+/**
+ * Serializes workspace document metadata strictly without storageKey, paths, vectors, or secrets.
+ */
+export function serializeDocumentSummary(document: DocumentSummaryRecord): DocumentSummaryDto {
+  return {
+    id: document.id,
+    workspaceId: document.workspaceId,
+    uploadedById: document.uploadedById,
+    displayName: document.displayName,
+    originalFilename: document.originalFilename,
+    mimeType: document.mimeType,
+    fileSizeBytes: document.fileSizeBytes,
+    sha256: document.sha256,
+    status: document.status,
+    pageCount: document.pageCount,
+    extractedCharacterCount: document.extractedCharacterCount,
+    chunkCount: document.chunkCount,
+    embeddingModel: document.embeddingModel,
+    embeddingDimensions: document.embeddingDimensions,
+    parserVersion: document.parserVersion,
+    failureCode: document.failureCode,
+    failureMessage: document.failureMessage,
+    createdAt: document.createdAt.toISOString(),
+    updatedAt: document.updatedAt.toISOString(),
+    completedAt: document.completedAt ? document.completedAt.toISOString() : null,
   };
 }

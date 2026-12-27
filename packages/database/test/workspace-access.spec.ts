@@ -29,6 +29,7 @@ describe('@flowforge/database - Workspace Access Policy & Authorization Matrix',
         'workflow:read',
         'execution:read',
         'approval:read',
+        'document:read',
       ];
 
       for (const perm of readPermissions) {
@@ -46,6 +47,7 @@ describe('@flowforge/database - Workspace Access Policy & Authorization Matrix',
         'workflow:publish',
         'execution:start',
         'approval:decide',
+        'document:upload',
       ];
 
       for (const perm of writePermissions) {

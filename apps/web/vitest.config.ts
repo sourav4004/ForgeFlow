@@ -21,6 +21,9 @@ export default defineConfig({
     environment: 'jsdom',
     globals: false,
     watch: false,
+    // Bound concurrent jsdom workers: 7 simultaneous jsdom boots saturated CPU and caused
+    // 42–47% environment startup overhead and false 5000ms timeouts in Phase 3C userEvent tests.
+    maxWorkers: 2,
     setupFiles: ['./test/setup.ts'],
     include: ['test/**/*.spec.{ts,tsx}'],
     exclude: ['node_modules', '.next', '.turbo'],
