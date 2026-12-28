@@ -49,6 +49,16 @@ describe('Workflow-Level Node Configuration Validation and Diagnostics', () => {
     },
   };
 
+  const validRagConfig = {
+    query: {
+      type: 'reference' as const,
+      reference: { source: 'input' as const, field: 'question', path: [] },
+    },
+    topK: 5,
+    minSimilarity: 0.5,
+    maxContextChars: 8000,
+  };
+
   const validLlmConfig = {
     provider: 'gemini' as const,
     prompt: {
@@ -92,6 +102,7 @@ describe('Workflow-Level Node Configuration Validation and Diagnostics', () => {
     INPUT: validInputConfig,
     TRANSFORM: validTransformConfig,
     CONDITION: validConditionConfig,
+    RAG: validRagConfig,
     LLM: validLlmConfig,
     MCP_TOOL: validMcpToolConfig,
     APPROVAL: validApprovalConfig,
@@ -287,7 +298,7 @@ describe('Workflow-Level Node Configuration Validation and Diagnostics', () => {
       expect(result.issues).toEqual([]);
     });
 
-    it('8. validateWorkflowNodeConfigs accepts a graph with all seven valid node configurations', () => {
+    it('8. validateWorkflowNodeConfigs accepts a graph with all eight valid node configurations', () => {
       const types = WorkflowNodeTypeSchema.options;
       const graph = {
         nodes: types.map((type, idx) => ({

@@ -2,12 +2,15 @@ import { createHash } from 'node:crypto';
 import {
   LLM_DEFAULT_MAX_TOKENS,
   LlmInvocationResultSchema,
+  RAG_RESOLVED_PROMPT_MAX_CHARS,
   type LlmNodeConfig,
   type LlmPromptBinding,
+  type RagNodeConfig,
 } from '@flowforge/contracts';
 import {
   assertValidExecutionTransition,
   DEFAULT_EXECUTION_LEASE_DURATION_MS,
+  DocumentRetrievalRepository,
   ExecutionLifecycleRepository,
   ExecutionStatus,
   ExecutionTransitionConflictError,
@@ -24,10 +27,15 @@ import {
   type PrismaClient,
 } from '@flowforge/database';
 import { DEFAULT_LLM_REQUEST_TIMEOUT_MS } from '../config/worker-config.js';
+import {
+  DEFAULT_EMBEDDING_TIMEOUT_MS,
+  type EmbeddingProvider,
+} from '../llm/gemini-embedding-provider.js';
 import { LlmProviderError, type LlmProvider } from '../llm/llm-provider-types.js';
 import { ExecutionLeaseHeartbeat } from './execution-lease-heartbeat.js';
 import { planLinearWorkflow } from './linear-graph-planner.js';
 import { NodeExecutorRegistry } from './node-executors.js';
+import { RagNodeExecutor } from './rag-node-executor.js';
 import {
   ExecutionLeaseLostError,
   InvalidNodeInputError,
@@ -58,6 +66,9 @@ export interface DeterministicWorkflowRunnerDependencies {
   readonly llmInvocationRepo?: LlmInvocationRepository;
   readonly llmProvider?: LlmProvider | null;
   readonly llmRequestTimeoutMs?: number;
+  readonly retrievalRepo?: Pick<DocumentRetrievalRepository, 'searchSimilarChunks'>;
+  readonly embeddingProvider?: EmbeddingProvider | null;
+  readonly embeddingRequestTimeoutMs?: number;
   readonly executorRegistry?: NodeExecutorRegistry;
   readonly logger?: RuntimeLogger;
 }
@@ -86,6 +97,7 @@ export class DeterministicWorkflowRunner {
   private readonly llmInvocationRepo: LlmInvocationRepository;
   private readonly llmProvider: LlmProvider | null;
   private readonly llmRequestTimeoutMs: number;
+  private readonly ragExecutor: RagNodeExecutor;
   private readonly executorRegistry: NodeExecutorRegistry;
   private readonly logger: RuntimeLogger;
 
@@ -97,6 +109,11 @@ export class DeterministicWorkflowRunner {
     this.llmInvocationRepo = deps.llmInvocationRepo ?? new LlmInvocationRepository(deps.prisma);
     this.llmProvider = deps.llmProvider ?? null;
     this.llmRequestTimeoutMs = deps.llmRequestTimeoutMs ?? DEFAULT_LLM_REQUEST_TIMEOUT_MS;
+    this.ragExecutor = new RagNodeExecutor({
+      retrievalRepo: deps.retrievalRepo ?? new DocumentRetrievalRepository(deps.prisma),
+      embeddingProvider: deps.embeddingProvider ?? null,
+      embeddingRequestTimeoutMs: deps.embeddingRequestTimeoutMs ?? DEFAULT_EMBEDDING_TIMEOUT_MS,
+    });
     this.executorRegistry = deps.executorRegistry ?? new NodeExecutorRegistry();
     this.logger = deps.logger ?? NOOP_LOGGER;
   }
@@ -403,9 +420,28 @@ export class DeterministicWorkflowRunner {
               completedOutputs,
             },
             heartbeat,
+            isGroundedRagWorkflow: plan.ragNode !== undefined,
           });
           computedOutput = llmOutcome.output;
           recordedEvents.push(...llmOutcome.events);
+        } else if (nodePlan.type === 'RAG') {
+          computedOutput = await this.ragExecutor.execute(
+            {
+              executionId: startedExecution.id,
+              workspaceId: startedExecution.workspaceId,
+              workflowId: startedExecution.workflowId,
+              workflowVersionId: startedExecution.workflowVersionId,
+              workerId: this.workerId,
+              nodeId: nodePlan.id,
+              executionInput: startedExecution.input,
+              ...(heartbeat ? { signal: heartbeat.signal } : {}),
+            },
+            nodePlan.config as RagNodeConfig,
+            {
+              inputNodeId: plan.inputNode.id,
+              completedOutputs,
+            },
+          );
         } else {
           const executor = this.executorRegistry.getExecutor(
             nodePlan.type as SupportedRuntimeNodeType,
@@ -509,6 +545,7 @@ export class DeterministicWorkflowRunner {
     readonly config: LlmNodeConfig;
     readonly resolvedInputs: ResolvedNodeInputs;
     readonly heartbeat: ExecutionLeaseHeartbeat | null;
+    readonly isGroundedRagWorkflow: boolean;
   }): Promise<{
     readonly output: Prisma.JsonValue;
     readonly events: readonly Awaited<
@@ -588,6 +625,11 @@ export class DeterministicWorkflowRunner {
     }
 
     const promptText = resolveLlmPromptText(params.config.prompt, params.resolvedInputs);
+    if (params.isGroundedRagWorkflow && promptText.length > RAG_RESOLVED_PROMPT_MAX_CHARS) {
+      throw new InvalidNodeInputError(
+        `Resolved grounded RAG prompt length (${promptText.length}) exceeds maximum of ${RAG_RESOLVED_PROMPT_MAX_CHARS} characters.`,
+      );
+    }
     const maxOutputTokens = params.config.maxTokens ?? LLM_DEFAULT_MAX_TOKENS;
     const requestFingerprint = computeLlmRequestFingerprint({
       provider: params.config.provider,

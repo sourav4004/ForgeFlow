@@ -4,6 +4,7 @@ export const WorkflowNodeTypeSchema = z.enum([
   'INPUT',
   'TRANSFORM',
   'CONDITION',
+  'RAG',
   'LLM',
   'MCP_TOOL',
   'APPROVAL',

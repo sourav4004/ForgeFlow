@@ -56,6 +56,7 @@ export function planLinearWorkflow(definition: unknown): LinearWorkflowExecution
   const nodesById = new Map(parsedGraph.nodes.map((node) => [node.id, node] as const));
 
   let inputNode: LinearWorkflowExecutionPlan['inputNode'] | undefined;
+  let ragNode: LinearWorkflowExecutionPlan['ragNode'];
   let transformNode: LinearWorkflowExecutionPlan['transformNode'];
   let llmNode: LinearWorkflowExecutionPlan['llmNode'];
   let outputNode: LinearWorkflowExecutionPlan['outputNode'] | undefined;
@@ -80,6 +81,9 @@ export function planLinearWorkflow(definition: unknown): LinearWorkflowExecution
     if (data.type === 'INPUT') {
       inputNode = { id: data.id, type: 'INPUT', config: data.config };
       orderedNodes.push(inputNode);
+    } else if (data.type === 'RAG') {
+      ragNode = { id: data.id, type: 'RAG', config: data.config };
+      orderedNodes.push(ragNode);
     } else if (data.type === 'TRANSFORM') {
       transformNode = { id: data.id, type: 'TRANSFORM', config: data.config };
       orderedNodes.push(transformNode);
@@ -104,6 +108,7 @@ export function planLinearWorkflow(definition: unknown): LinearWorkflowExecution
 
   return {
     inputNode,
+    ...(ragNode ? { ragNode } : {}),
     ...(transformNode ? { transformNode } : {}),
     ...(llmNode ? { llmNode } : {}),
     outputNode,

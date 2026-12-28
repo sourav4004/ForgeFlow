@@ -31,6 +31,12 @@ export const DOCUMENT_PARSER_VERSION = 'v1-unpdf-text-2000x200';
 export const DOCUMENT_DISPLAY_NAME_MAX_LENGTH = 200;
 export const DOCUMENT_FILENAME_MAX_LENGTH = 255;
 
+export const MIN_RETRIEVAL_TOP_K = 1;
+export const DEFAULT_RETRIEVAL_TOP_K = 5;
+export const MAX_RETRIEVAL_TOP_K = 50;
+export const RETRIEVAL_MIN_SIMILARITY_MIN = -1;
+export const RETRIEVAL_MIN_SIMILARITY_MAX = 1;
+
 export const DocumentStatusSchema = z.enum(DOCUMENT_STATUS_VALUES);
 export const DocumentMimeTypeSchema = z.enum(DOCUMENT_SUPPORTED_MIME_TYPES);
 

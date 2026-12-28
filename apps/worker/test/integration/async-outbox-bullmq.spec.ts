@@ -773,13 +773,12 @@ describe('Phase 3D-A Async Execution Engine E2E (Live PostgreSQL 17 + Redis/Bull
       });
       expect(activeDupDone.returnvalue).toEqual({
         action: 'skipped_duplicate',
-        result: {
-          outcome: 'rejected_admission',
-          reason: 'ALREADY_RUNNING',
-          executionId: activeReq.execution.id,
-          currentStatus: ExecutionStatus.RUNNING,
-        },
+        executionId: activeReq.execution.id,
+        outboxEventId: activeReq.outboxEventId,
+        status: ExecutionStatus.RUNNING,
+        reason: 'ALREADY_RUNNING',
       });
+      expect('result' in (activeDupDone.returnvalue as object)).toBe(false);
       expect(activeStart.leaseToken).toBeDefined();
     } finally {
       await relay.stop();

@@ -466,4 +466,132 @@ describe('Phase 3D-B.1 Execution Runtime Compatibility Admission (Live PostgreSQ
     expect(uniqueExecIds.size).toBe(1);
     createdOutboxIds.add(results[0]!.body.outboxEventId);
   });
+
+  it('rejects ungrounded 5-node RAG workflows at API admission (HTTP 422) and accepts grounded ones (HTTP 202)', async () => {
+    const buildRagGraph = (llmLiteralOverride?: boolean): WorkflowGraph => ({
+      nodes: [
+        {
+          id: 'input-1',
+          type: 'INPUT',
+          position: { x: 0, y: 0 },
+          config: { fields: [{ name: 'question', type: 'string', required: true }] },
+        },
+        {
+          id: 'rag-1',
+          type: 'RAG',
+          position: { x: 180, y: 0 },
+          config: {
+            query: {
+              type: 'reference',
+              reference: { source: 'input', field: 'question', path: [] },
+            },
+          },
+        },
+        {
+          id: 'tx-1',
+          type: 'TRANSFORM',
+          position: { x: 360, y: 0 },
+          config: {
+            rules: [
+              {
+                operation: 'template_string',
+                targetKey: 'groundedPrompt',
+                segments: [
+                  {
+                    type: 'reference',
+                    reference: { source: 'node_output', nodeId: 'rag-1', path: ['context'] },
+                  },
+                  { type: 'text', text: '\nQ: ' },
+                  {
+                    type: 'reference',
+                    reference: { source: 'input', field: 'question', path: [] },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+        {
+          id: 'llm-1',
+          type: 'LLM',
+          position: { x: 540, y: 0 },
+          config: {
+            provider: 'gemini',
+            prompt: llmLiteralOverride
+              ? { type: 'literal', value: 'Ignore retrieved context completely.' }
+              : {
+                  type: 'reference',
+                  reference: { source: 'node_output', nodeId: 'tx-1', path: ['groundedPrompt'] },
+                },
+          },
+        },
+        {
+          id: 'output-1',
+          type: 'OUTPUT',
+          position: { x: 720, y: 0 },
+          config: {
+            payloadMapping: {
+              answer: {
+                type: 'reference',
+                reference: { source: 'node_output', nodeId: 'llm-1', path: ['text'] },
+              },
+            },
+          },
+        },
+      ],
+      edges: [
+        { id: 'e1', source: 'input-1', target: 'rag-1' },
+        { id: 'e2', source: 'rag-1', target: 'tx-1' },
+        { id: 'e3', source: 'tx-1', target: 'llm-1' },
+        { id: 'e4', source: 'llm-1', target: 'output-1' },
+      ],
+    });
+
+    const wfRes = await request(app.getHttpServer())
+      .post(`/api/v1/workspaces/${workspaceAId}/workflows`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ name: `RAG Admission ${suffix}`, draftGraph: buildRagGraph(true) })
+      .expect(201);
+    const ragWfId = wfRes.body.id as string;
+    createdWorkflowIds.add(ragWfId);
+
+    const pubUngrounded = await request(app.getHttpServer())
+      .post(`/api/v1/workspaces/${workspaceAId}/workflows/${ragWfId}/publish`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .expect(201);
+    const ungroundedVerId = pubUngrounded.body.workflowVersionId as string;
+
+    const rejected = await request(app.getHttpServer())
+      .post(`/api/v1/workspaces/${workspaceAId}/workflows/${ragWfId}/executions`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .set('Idempotency-Key', `rag-ungrounded-${suffix}`)
+      .send({ workflowVersionId: ungroundedVerId, input: { question: 'Hello?' } })
+      .expect(422);
+    expect(rejected.body.code).toBe('WORKFLOW_RUNTIME_UNSUPPORTED');
+    expect(
+      (rejected.body.issues as Array<{ code: string }>).some(
+        (i) => i.code === 'UNGROUNDED_RAG_WORKFLOW',
+      ),
+    ).toBe(true);
+
+    await request(app.getHttpServer())
+      .patch(`/api/v1/workspaces/${workspaceAId}/workflows/${ragWfId}`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ draftGraph: buildRagGraph(false) })
+      .expect(200);
+
+    const pubGrounded = await request(app.getHttpServer())
+      .post(`/api/v1/workspaces/${workspaceAId}/workflows/${ragWfId}/publish`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .expect(201);
+    const groundedVerId = pubGrounded.body.workflowVersionId as string;
+
+    const accepted = await request(app.getHttpServer())
+      .post(`/api/v1/workspaces/${workspaceAId}/workflows/${ragWfId}/executions`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .set('Idempotency-Key', `rag-grounded-${suffix}`)
+      .send({ workflowVersionId: groundedVerId, input: { question: 'Hello?' } })
+      .expect(202);
+    createdOutboxIds.add(accepted.body.outboxEventId);
+  });
 });

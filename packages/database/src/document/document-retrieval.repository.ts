@@ -140,7 +140,7 @@ export class DocumentRetrievalRepository {
           AND d."embeddingDimensions" = ${input.embeddingDimensions}
           ${docFilterSql}
           ${minSimSql}
-        ORDER BY c."embedding" <=> ${vectorLiteral}::vector(768) ASC, c."chunkIndex" ASC
+        ORDER BY c."embedding" <=> ${vectorLiteral}::vector(768) ASC, c."chunkIndex" ASC, c."id" ASC
         LIMIT ${topK}
       `,
     );

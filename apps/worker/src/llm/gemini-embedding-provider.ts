@@ -46,17 +46,29 @@ export class EmbeddingProviderError extends Error {
   public readonly code: EmbeddingProviderErrorCode;
   public readonly retryable: boolean;
   public readonly httpStatus: number | undefined;
+  /**
+   * True only when an error without an HTTP status carried an explicit transient network/socket
+   * error code (e.g. `ECONNRESET`, `ETIMEDOUT`, `UND_ERR_*`). Lets fail-closed callers such as
+   * `RagNodeExecutor` distinguish transient transport resets from unknown runtime errors while
+   * preserving existing document-ingestion retry behavior on `retryable`.
+   */
+  public readonly transientNetwork: boolean;
 
   constructor(
     code: EmbeddingProviderErrorCode,
     message: string,
-    options: ErrorOptions & { readonly retryable: boolean; readonly httpStatus?: number },
+    options: ErrorOptions & {
+      readonly retryable: boolean;
+      readonly httpStatus?: number;
+      readonly transientNetwork?: boolean;
+    },
   ) {
     super(message, options);
     this.name = 'EmbeddingProviderError';
     this.code = code;
     this.retryable = options.retryable;
     this.httpStatus = options.httpStatus;
+    this.transientNetwork = options.transientNetwork === true;
   }
 }
 
@@ -68,6 +80,11 @@ export interface GeminiEmbedContentClientLike {
       readonly config: {
         readonly outputDimensionality: number;
         readonly abortSignal: AbortSignal;
+        readonly httpOptions?: {
+          readonly retryOptions?: {
+            readonly attempts?: number;
+          };
+        };
       };
     }): Promise<{
       readonly embeddings?: ReadonlyArray<{ readonly values?: readonly number[] }>;
@@ -259,6 +276,13 @@ export class GeminiEmbeddingProvider implements EmbeddingProvider {
         config: {
           outputDimensionality: this.dimensions,
           abortSignal: abortController.signal,
+          // Disable @google/genai's default 5-attempt internal retry loop so retry ownership
+          // stays strictly single-layer in RagNodeExecutor / BullMQ (no multiplicative retries).
+          httpOptions: {
+            retryOptions: {
+              attempts: 1,
+            },
+          },
         },
       });
 
@@ -405,11 +429,43 @@ function classifyEmbeddingError(
     );
   }
 
+  const transientNetwork = hasTransientNetworkCode(error);
   return new EmbeddingProviderError(
     'EMBEDDING_PROVIDER_UNAVAILABLE',
     `Gemini embedding request failed unexpectedly.${marker}`,
-    { retryable: true },
+    { retryable: true, ...(transientNetwork ? { transientNetwork: true } : {}) },
   );
+}
+
+export const TRANSIENT_NETWORK_ERROR_CODES: ReadonlySet<string> = new Set([
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ETIMEDOUT',
+  'EPIPE',
+  'EAI_AGAIN',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_SOCKET',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+]);
+
+export function hasTransientNetworkCode(
+  error: unknown,
+  depth = 0,
+  seen = new Set<unknown>(),
+): boolean {
+  if (depth > 4 || error === null || typeof error !== 'object' || seen.has(error)) {
+    return false;
+  }
+  seen.add(error);
+  const rec = error as { readonly code?: unknown; readonly cause?: unknown };
+  if (typeof rec.code === 'string' && TRANSIENT_NETWORK_ERROR_CODES.has(rec.code)) {
+    return true;
+  }
+  if (rec.cause !== undefined) {
+    return hasTransientNetworkCode(rec.cause, depth + 1, seen);
+  }
+  return false;
 }
 
 function isAbortError(error: unknown): boolean {

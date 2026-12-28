@@ -17,6 +17,7 @@ describe('Workflow Contracts & Schemas', () => {
       'INPUT',
       'TRANSFORM',
       'CONDITION',
+      'RAG',
       'LLM',
       'MCP_TOOL',
       'APPROVAL',

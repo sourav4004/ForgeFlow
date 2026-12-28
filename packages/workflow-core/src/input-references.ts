@@ -238,6 +238,21 @@ function extractInputReferences(graph: WorkflowGraph): ExtractedInputRef[] {
         break;
       }
 
+      case 'RAG': {
+        if (
+          node.config.query.type === 'reference' &&
+          node.config.query.reference.source === 'input'
+        ) {
+          references.push({
+            consumerIndex: nodeIndex,
+            consumerId,
+            fieldName: node.config.query.reference.field,
+            path: ['nodes', nodeIndex, 'config', 'query', 'reference', 'field'],
+          });
+        }
+        break;
+      }
+
       case 'LLM': {
         if (
           node.config.prompt.type === 'reference' &&

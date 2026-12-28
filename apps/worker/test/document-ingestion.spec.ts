@@ -244,7 +244,12 @@ describe('@flowforge/worker - GeminiEmbeddingProvider', () => {
       'title: Handbook | text: 90 days',
     );
 
-    const calls: Array<{ model: string; contents: string; outputDimensionality: number }> = [];
+    const calls: Array<{
+      model: string;
+      contents: string;
+      outputDimensionality: number;
+      retryAttempts: number | undefined;
+    }> = [];
     const provider = new GeminiEmbeddingProvider({
       apiKey: 'fake-test-key-123456',
       model: DEFAULT_GEMINI_EMBEDDING_MODEL,
@@ -255,6 +260,7 @@ describe('@flowforge/worker - GeminiEmbeddingProvider', () => {
               model: params.model,
               contents: params.contents,
               outputDimensionality: params.config.outputDimensionality,
+              retryAttempts: params.config.httpOptions?.retryOptions?.attempts,
             });
             // Delay first chunk longer to verify ordering survives concurrent workers
             const index = params.contents.includes('chunk-0') ? 0 : 1;
@@ -273,6 +279,7 @@ describe('@flowforge/worker - GeminiEmbeddingProvider', () => {
     ]);
 
     expect(calls).toHaveLength(2);
+    expect(calls.every((c) => c.retryAttempts === 1)).toBe(true);
     expect(calls.every((c) => c.model === 'gemini-embedding-2')).toBe(true);
     expect(calls.every((c) => c.outputDimensionality === 768)).toBe(true);
     expect(vectors[0]![0]).toBe(1);

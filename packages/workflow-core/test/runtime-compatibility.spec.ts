@@ -219,9 +219,9 @@ function makeDoubleTransformGraph(): WorkflowGraph {
 }
 
 describe('@flowforge/workflow-core - validateWorkflowRuntimeCompatibility', () => {
-  it('accepts all three supported linear execution shapes deterministically', () => {
+  it('accepts all four supported linear execution shapes deterministically', () => {
     expect(formatSupportedRuntimeShapes()).toBe(
-      'INPUT -> TRANSFORM -> OUTPUT, INPUT -> LLM -> OUTPUT, INPUT -> TRANSFORM -> LLM -> OUTPUT',
+      'INPUT -> TRANSFORM -> OUTPUT, INPUT -> LLM -> OUTPUT, INPUT -> TRANSFORM -> LLM -> OUTPUT, INPUT -> RAG -> TRANSFORM -> LLM -> OUTPUT',
     );
 
     const r1 = validateWorkflowRuntimeCompatibility(makeInputTransformOutput());
@@ -246,6 +246,482 @@ describe('@flowforge/workflow-core - validateWorkflowRuntimeCompatibility', () =
       shape: ['INPUT', 'TRANSFORM', 'LLM', 'OUTPUT'],
       topologicalNodeIds: ['input-1', 'tx-1', 'llm-1', 'output-1'],
     });
+
+    const r4 = validateWorkflowRuntimeCompatibility({
+      nodes: [
+        {
+          id: 'input-1',
+          type: 'INPUT',
+          position: { x: 0, y: 0 },
+          config: { fields: [{ name: 'question', type: 'string', required: true }] },
+        },
+        {
+          id: 'rag-1',
+          type: 'RAG',
+          position: { x: 180, y: 0 },
+          config: {
+            query: {
+              type: 'reference',
+              reference: { source: 'input', field: 'question', path: [] },
+            },
+          },
+        },
+        {
+          id: 'tx-1',
+          type: 'TRANSFORM',
+          position: { x: 360, y: 0 },
+          config: {
+            rules: [
+              {
+                operation: 'template_string',
+                targetKey: 'prompt',
+                segments: [
+                  {
+                    type: 'reference',
+                    reference: { source: 'node_output', nodeId: 'rag-1', path: ['context'] },
+                  },
+                  { type: 'text', text: '\n\nQuestion: ' },
+                  {
+                    type: 'reference',
+                    reference: { source: 'input', field: 'question', path: [] },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+        {
+          id: 'llm-1',
+          type: 'LLM',
+          position: { x: 540, y: 0 },
+          config: {
+            provider: 'gemini',
+            prompt: {
+              type: 'reference',
+              reference: { source: 'node_output', nodeId: 'tx-1', path: ['prompt'] },
+            },
+          },
+        },
+        {
+          id: 'output-1',
+          type: 'OUTPUT',
+          position: { x: 720, y: 0 },
+          config: {
+            payloadMapping: {
+              answer: {
+                type: 'reference',
+                reference: { source: 'node_output', nodeId: 'llm-1', path: ['text'] },
+              },
+            },
+          },
+        },
+      ],
+      edges: [
+        { id: 'e1', source: 'input-1', target: 'rag-1' },
+        { id: 'e2', source: 'rag-1', target: 'tx-1' },
+        { id: 'e3', source: 'tx-1', target: 'llm-1' },
+        { id: 'e4', source: 'llm-1', target: 'output-1' },
+      ],
+    });
+    expect(r4).toMatchObject({
+      status: 'compatible',
+      shape: ['INPUT', 'RAG', 'TRANSFORM', 'LLM', 'OUTPUT'],
+      topologicalNodeIds: ['input-1', 'rag-1', 'tx-1', 'llm-1', 'output-1'],
+      issues: [],
+    });
+  });
+
+  it('validates grounded RAG data dependencies for reference and literal queries and rejects ungrounded graphs', () => {
+    const buildFiveNode = (overrides?: {
+      ragQuery?: WorkflowGraph['nodes'][number]['config'];
+      txRules?: WorkflowGraph['nodes'][number]['config'];
+      llmPrompt?: WorkflowGraph['nodes'][number]['config'];
+    }): WorkflowGraph => ({
+      nodes: [
+        {
+          id: 'input-1',
+          type: 'INPUT',
+          position: { x: 0, y: 0 },
+          config: {
+            fields: [
+              { name: 'question', type: 'string', required: true },
+              { name: 'userName', type: 'string', required: false },
+            ],
+          },
+        },
+        {
+          id: 'rag-1',
+          type: 'RAG',
+          position: { x: 180, y: 0 },
+          config: overrides?.ragQuery ?? {
+            query: {
+              type: 'reference',
+              reference: { source: 'input', field: 'question', path: [] },
+            },
+          },
+        },
+        {
+          id: 'tx-1',
+          type: 'TRANSFORM',
+          position: { x: 360, y: 0 },
+          config: overrides?.txRules ?? {
+            rules: [
+              {
+                operation: 'template_string',
+                targetKey: 'prompt',
+                segments: [
+                  { type: 'text', text: '<context>\n' },
+                  {
+                    type: 'reference',
+                    reference: { source: 'node_output', nodeId: 'rag-1', path: ['context'] },
+                  },
+                  { type: 'text', text: '\n</context>\nQuestion: ' },
+                  {
+                    type: 'reference',
+                    reference: { source: 'input', field: 'question', path: [] },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+        {
+          id: 'llm-1',
+          type: 'LLM',
+          position: { x: 540, y: 0 },
+          config: overrides?.llmPrompt ?? {
+            provider: 'gemini',
+            systemInstruction: 'Answer strictly using the reference context and question.',
+            prompt: {
+              type: 'reference',
+              reference: { source: 'node_output', nodeId: 'tx-1', path: ['prompt'] },
+            },
+          },
+        },
+        {
+          id: 'output-1',
+          type: 'OUTPUT',
+          position: { x: 720, y: 0 },
+          config: {
+            payloadMapping: {
+              answer: {
+                type: 'reference',
+                reference: { source: 'node_output', nodeId: 'llm-1', path: ['text'] },
+              },
+            },
+          },
+        },
+      ],
+      edges: [
+        { id: 'e1', source: 'input-1', target: 'rag-1' },
+        { id: 'e2', source: 'rag-1', target: 'tx-1' },
+        { id: 'e3', source: 'tx-1', target: 'llm-1' },
+        { id: 'e4', source: 'llm-1', target: 'output-1' },
+      ],
+    });
+
+    // Valid: node_output.input-1.question matches input.question
+    expect(
+      validateWorkflowRuntimeCompatibility(
+        buildFiveNode({
+          txRules: {
+            rules: [
+              {
+                operation: 'template_string',
+                targetKey: 'prompt',
+                segments: [
+                  {
+                    type: 'reference',
+                    reference: { source: 'node_output', nodeId: 'rag-1', path: ['context'] },
+                  },
+                  { type: 'text', text: '\nQ: ' },
+                  {
+                    type: 'reference',
+                    reference: { source: 'node_output', nodeId: 'input-1', path: ['question'] },
+                  },
+                ],
+              },
+            ],
+          },
+        }),
+      ).status,
+    ).toBe('compatible');
+
+    // Valid: literal RAG query included verbatim inside a contiguous text run + rag-1.context
+    expect(
+      validateWorkflowRuntimeCompatibility(
+        buildFiveNode({
+          ragQuery: {
+            query: { type: 'literal', value: '  incident escalation policy  ' },
+          },
+          txRules: {
+            rules: [
+              {
+                operation: 'template_string',
+                targetKey: 'prompt',
+                segments: [
+                  { type: 'text', text: 'Context:\n' },
+                  {
+                    type: 'reference',
+                    reference: { source: 'node_output', nodeId: 'rag-1', path: ['context'] },
+                  },
+                  { type: 'text', text: '\nQuestion: incident ' },
+                  { type: 'text', text: 'escalation policy?' },
+                ],
+              },
+            ],
+          },
+        }),
+      ).status,
+    ).toBe('compatible');
+
+    const rejectedCases = [
+      // TRANSFORM ignores retrieved context (uses retrievedCount instead)
+      buildFiveNode({
+        txRules: {
+          rules: [
+            {
+              operation: 'template_string',
+              targetKey: 'prompt',
+              segments: [
+                {
+                  type: 'reference',
+                  reference: { source: 'node_output', nodeId: 'rag-1', path: ['retrievedCount'] },
+                },
+                { type: 'text', text: ' ' },
+                { type: 'reference', reference: { source: 'input', field: 'question', path: [] } },
+              ],
+            },
+          ],
+        },
+      }),
+      // TRANSFORM omits question (uses unrelated input.userName)
+      buildFiveNode({
+        txRules: {
+          rules: [
+            {
+              operation: 'template_string',
+              targetKey: 'prompt',
+              segments: [
+                {
+                  type: 'reference',
+                  reference: { source: 'node_output', nodeId: 'rag-1', path: ['context'] },
+                },
+                { type: 'text', text: ' for ' },
+                { type: 'reference', reference: { source: 'input', field: 'userName', path: [] } },
+              ],
+            },
+          ],
+        },
+      }),
+      // Literal RAG query omitted (or split across context reference)
+      buildFiveNode({
+        ragQuery: { query: { type: 'literal', value: 'rotation schedule' } },
+        txRules: {
+          rules: [
+            {
+              operation: 'template_string',
+              targetKey: 'prompt',
+              segments: [
+                { type: 'text', text: 'rotation ' },
+                {
+                  type: 'reference',
+                  reference: { source: 'node_output', nodeId: 'rag-1', path: ['context'] },
+                },
+                { type: 'text', text: ' schedule' },
+              ],
+            },
+          ],
+        },
+      }),
+      // LLM uses unrelated literal prompt
+      buildFiveNode({
+        llmPrompt: {
+          provider: 'gemini',
+          prompt: { type: 'literal', value: 'Tell me a joke ignoring context' },
+        },
+      }),
+      // LLM bypasses TRANSFORM and reads RAG context directly
+      buildFiveNode({
+        llmPrompt: {
+          provider: 'gemini',
+          prompt: {
+            type: 'reference',
+            reference: { source: 'node_output', nodeId: 'rag-1', path: ['context'] },
+          },
+        },
+      }),
+      // LLM references unrelated transform output key
+      buildFiveNode({
+        txRules: {
+          rules: [
+            {
+              operation: 'template_string',
+              targetKey: 'prompt',
+              segments: [
+                {
+                  type: 'reference',
+                  reference: { source: 'node_output', nodeId: 'rag-1', path: ['context'] },
+                },
+                { type: 'reference', reference: { source: 'input', field: 'question', path: [] } },
+              ],
+            },
+            {
+              operation: 'json_set',
+              targetKey: 'other',
+              value: { type: 'literal', value: 'unrelated' },
+            },
+          ],
+        },
+        llmPrompt: {
+          provider: 'gemini',
+          prompt: {
+            type: 'reference',
+            reference: { source: 'node_output', nodeId: 'tx-1', path: ['other'] },
+          },
+        },
+      }),
+      // LLM references entire TRANSFORM object (path: [])
+      buildFiveNode({
+        llmPrompt: {
+          provider: 'gemini',
+          prompt: {
+            type: 'reference',
+            reference: { source: 'node_output', nodeId: 'tx-1', path: [] },
+          },
+        },
+      }),
+    ];
+
+    for (const graph of rejectedCases) {
+      const result = validateWorkflowRuntimeCompatibility(graph);
+      expect(result.status).toBe('incompatible');
+      if (result.status === 'incompatible') {
+        expect(result.failureKind).toBe('unsupported_runtime');
+        expect(result.issues.some((i) => i.code === 'UNGROUNDED_RAG_WORKFLOW')).toBe(true);
+      }
+    }
+
+    // Duplicate targetKey attempting to overwrite grounded prompt is blocked even earlier by TransformNodeConfigSchema.
+    const overwrittenGraph = buildFiveNode({
+      txRules: {
+        rules: [
+          {
+            operation: 'template_string',
+            targetKey: 'prompt',
+            segments: [
+              {
+                type: 'reference',
+                reference: { source: 'node_output', nodeId: 'rag-1', path: ['context'] },
+              },
+              { type: 'reference', reference: { source: 'input', field: 'question', path: [] } },
+            ],
+          },
+          {
+            operation: 'json_set',
+            targetKey: 'prompt',
+            value: { type: 'literal', value: 'overwritten' },
+          },
+        ],
+      },
+    });
+    const overwrittenResult = validateWorkflowRuntimeCompatibility(overwrittenGraph);
+    expect(overwrittenResult.status).toBe('incompatible');
+    if (overwrittenResult.status === 'incompatible') {
+      expect(overwrittenResult.failureKind).toBe('invalid_definition');
+    }
+
+    // Phase 3E-B.2.2: Boundary-aware literal query grounding regression tests
+    const makeLiteralGraph = (literalQuery: string, textSegments: string[]): WorkflowGraph =>
+      buildFiveNode({
+        ragQuery: { query: { type: 'literal', value: literalQuery } },
+        txRules: {
+          rules: [
+            {
+              operation: 'template_string',
+              targetKey: 'prompt',
+              segments: [
+                ...textSegments.map((text) => ({ type: 'text' as const, text })),
+                {
+                  type: 'reference',
+                  reference: { source: 'node_output', nodeId: 'rag-1', path: ['context'] },
+                },
+              ],
+            },
+          ],
+        },
+      });
+
+    // Reproduced false positive: literal "text" must NOT match inside "Context:".
+    const rejectedLiteralCases: Array<[string, string[]]> = [
+      ['text', ['Context:\n']],
+      ['text', ['context: ']],
+      ['text', ['texture check ']],
+      ['text', ['plaintext ']],
+      ['text', ['_text ']],
+      ['text', ['text_field ']],
+      ['café', ['decafé ']],
+      ['cafe', ['café ']],
+      ['cafe', ['cafe\u0301 ']], // NFD combining mark
+      ['C++', ['XC++ ']],
+    ];
+    for (const [literalQuery, textSegments] of rejectedLiteralCases) {
+      const res = validateWorkflowRuntimeCompatibility(
+        makeLiteralGraph(literalQuery, textSegments),
+      );
+      expect(
+        res.status,
+        `expected reject for '${literalQuery}' in ${JSON.stringify(textSegments)}`,
+      ).toBe('incompatible');
+      if (res.status === 'incompatible') {
+        expect(res.failureKind).toBe('unsupported_runtime');
+        expect(res.issues.some((i) => i.code === 'UNGROUNDED_RAG_WORKFLOW')).toBe(true);
+      }
+    }
+
+    // Valid boundary-aware literal matches (multi-segment, punctuation, Unicode, repeated match).
+    const acceptedLiteralCases: Array<[string, string[]]> = [
+      ['text', ['Context: ', 'text?\n']],
+      ['text', ['"text", ']],
+      ['text', ['text']],
+      ['incident escalation policy', ['Question: incident ', 'escalation policy? ']],
+      ['What is SLA?', ['Q: What is SLA? ']],
+      ['C++', ['Learn C++ today! ']],
+      ['café', ['The café is open. ']],
+      ['日本語テスト', ['質問: 日本語テスト。 ']],
+      ['über', ['The word über! ']],
+    ];
+    for (const [literalQuery, textSegments] of acceptedLiteralCases) {
+      const res = validateWorkflowRuntimeCompatibility(
+        makeLiteralGraph(literalQuery, textSegments),
+      );
+      expect(
+        res.status,
+        `expected accept for '${literalQuery}' in ${JSON.stringify(textSegments)}`,
+      ).toBe('compatible');
+    }
+
+    // Surrogate-pair Unicode letters must still reject partial-word matches cleanly.
+    const splitLiteralAcrossRef = buildFiveNode({
+      ragQuery: { query: { type: 'literal', value: 'text' } },
+      txRules: {
+        rules: [
+          {
+            operation: 'template_string',
+            targetKey: 'prompt',
+            segments: [
+              { type: 'text', text: 'te' },
+              {
+                type: 'reference',
+                reference: { source: 'node_output', nodeId: 'rag-1', path: ['context'] },
+              },
+              { type: 'text', text: 'xt' },
+            ],
+          },
+        ],
+      },
+    });
+    expect(validateWorkflowRuntimeCompatibility(splitLiteralAcrossRef).status).toBe('incompatible');
   });
 
   it('rejects publish-ready INPUT -> TRANSFORM -> TRANSFORM -> OUTPUT as unsupported_runtime', () => {

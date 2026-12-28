@@ -1,6 +1,13 @@
 import {
+  LlmNodeConfigSchema,
+  RagNodeConfigSchema,
+  TransformNodeConfigSchema,
   WorkflowGraphSchema,
+  type TemplateSegment,
+  type TransformRule,
+  type ValueReference,
   type WorkflowGraph,
+  type WorkflowNode,
   type WorkflowNodeType,
 } from '@flowforge/contracts';
 import { validateWorkflowPublishReadiness } from './publish-readiness.js';
@@ -9,6 +16,7 @@ export const LINEAR_RUNTIME_PROFILE = 'linear-v1' as const;
 
 export const SUPPORTED_LINEAR_RUNTIME_NODE_TYPES: readonly WorkflowNodeType[] = Object.freeze([
   'INPUT',
+  'RAG',
   'TRANSFORM',
   'LLM',
   'OUTPUT',
@@ -17,7 +25,7 @@ export const SUPPORTED_LINEAR_RUNTIME_NODE_TYPES: readonly WorkflowNodeType[] = 
 const SUPPORTED_NODE_TYPE_SET: ReadonlySet<string> = new Set(SUPPORTED_LINEAR_RUNTIME_NODE_TYPES);
 
 /**
- * Supported Phase 3D-B.1 execution runtime shapes.
+ * Supported `linear-v1` execution runtime shapes.
  * Extensible in future DAG milestones without altering structural or publish-readiness validators.
  */
 export const SUPPORTED_LINEAR_RUNTIME_SHAPES: readonly (readonly WorkflowNodeType[])[] =
@@ -25,6 +33,7 @@ export const SUPPORTED_LINEAR_RUNTIME_SHAPES: readonly (readonly WorkflowNodeTyp
     Object.freeze(['INPUT', 'TRANSFORM', 'OUTPUT'] as const),
     Object.freeze(['INPUT', 'LLM', 'OUTPUT'] as const),
     Object.freeze(['INPUT', 'TRANSFORM', 'LLM', 'OUTPUT'] as const),
+    Object.freeze(['INPUT', 'RAG', 'TRANSFORM', 'LLM', 'OUTPUT'] as const),
   ]);
 
 export type WorkflowRuntimeCompatibilityIssueCode =
@@ -36,6 +45,7 @@ export type WorkflowRuntimeCompatibilityIssueCode =
   | 'UNSUPPORTED_BRANCHING'
   | 'UNSUPPORTED_JOIN'
   | 'UNSUPPORTED_WORKFLOW_SHAPE'
+  | 'UNGROUNDED_RAG_WORKFLOW'
   | 'DISCONNECTED_OR_NON_LINEAR_EDGES';
 
 export interface WorkflowRuntimeCompatibilityIssue {
@@ -260,6 +270,18 @@ export function validateWorkflowRuntimeCompatibility(
     }
   }
 
+  if (
+    issues.length === 0 &&
+    observedShape.length === 5 &&
+    observedShape[0] === 'INPUT' &&
+    observedShape[1] === 'RAG' &&
+    observedShape[2] === 'TRANSFORM' &&
+    observedShape[3] === 'LLM' &&
+    observedShape[4] === 'OUTPUT'
+  ) {
+    validateGroundedRagDataFlow(orderedNodes, issues);
+  }
+
   if (issues.length > 0) {
     return {
       status: 'incompatible',
@@ -279,4 +301,248 @@ export function validateWorkflowRuntimeCompatibility(
     shape: observedShape,
     issues: [],
   };
+}
+
+function validateGroundedRagDataFlow(
+  orderedNodes: readonly WorkflowNode[],
+  issues: WorkflowRuntimeCompatibilityIssue[],
+): void {
+  const inputNode = orderedNodes[0];
+  const ragNode = orderedNodes[1];
+  const transformNode = orderedNodes[2];
+  const llmNode = orderedNodes[3];
+  if (!inputNode || !ragNode || !transformNode || !llmNode) {
+    return;
+  }
+
+  const parsedRag = RagNodeConfigSchema.safeParse(ragNode.config);
+  const parsedTransform = TransformNodeConfigSchema.safeParse(transformNode.config);
+  const parsedLlm = LlmNodeConfigSchema.safeParse(llmNode.config);
+  if (!parsedRag.success || !parsedTransform.success || !parsedLlm.success) {
+    issues.push({
+      code: 'UNGROUNDED_RAG_WORKFLOW',
+      path: ['nodes'],
+      message: 'Grounded RAG workflow requires valid RAG, TRANSFORM, and LLM node configurations.',
+    });
+    return;
+  }
+
+  const ragConfig = parsedRag.data;
+  const transformConfig = parsedTransform.data;
+  const llmConfig = parsedLlm.data;
+
+  // Enforce trust separation: LLM prompt must consume the grounded TRANSFORM output field,
+  // never a literal prompt or raw bypass (and systemInstruction stays static string-only).
+  if (llmConfig.prompt.type !== 'reference') {
+    issues.push({
+      code: 'UNGROUNDED_RAG_WORKFLOW',
+      nodeId: llmNode.id,
+      nodeType: llmNode.type,
+      path: ['nodes', llmNode.id, 'config', 'prompt'],
+      message: `Grounded RAG workflow requires LLM node '${llmNode.id}' prompt to reference TRANSFORM node '${transformNode.id}' rather than a literal prompt.`,
+    });
+    return;
+  }
+
+  const promptRef = llmConfig.prompt.reference;
+  if (promptRef.source !== 'node_output' || promptRef.nodeId !== transformNode.id) {
+    issues.push({
+      code: 'UNGROUNDED_RAG_WORKFLOW',
+      nodeId: llmNode.id,
+      nodeType: llmNode.type,
+      path: ['nodes', llmNode.id, 'config', 'prompt'],
+      message: `Grounded RAG workflow requires LLM node '${llmNode.id}' prompt to reference output from TRANSFORM node '${transformNode.id}'.`,
+    });
+    return;
+  }
+
+  if (promptRef.path.length !== 1 || !promptRef.path[0]) {
+    issues.push({
+      code: 'UNGROUNDED_RAG_WORKFLOW',
+      nodeId: llmNode.id,
+      nodeType: llmNode.type,
+      path: ['nodes', llmNode.id, 'config', 'prompt', 'reference', 'path'],
+      message: `Grounded RAG workflow requires LLM node '${llmNode.id}' prompt to reference a single grounded TRANSFORM output key (e.g. ['groundedPrompt']).`,
+    });
+    return;
+  }
+
+  const targetKey = promptRef.path[0];
+  // Last rule writing targetKey wins at runtime in TransformNodeExecutor.
+  const effectiveRules = new Map<string, TransformRule>();
+  for (const rule of transformConfig.rules) {
+    effectiveRules.set(rule.targetKey, rule);
+  }
+
+  const effectiveRule = effectiveRules.get(targetKey);
+  if (!effectiveRule || effectiveRule.operation !== 'template_string') {
+    issues.push({
+      code: 'UNGROUNDED_RAG_WORKFLOW',
+      nodeId: transformNode.id,
+      nodeType: transformNode.type,
+      path: ['nodes', transformNode.id, 'config', 'rules'],
+      message: `TRANSFORM node '${transformNode.id}' must produce '${targetKey}' via a template_string rule combining the question/query and RAG retrieved context.`,
+    });
+    return;
+  }
+
+  const includesRagContext = effectiveRule.segments.some(
+    (segment) =>
+      segment.type === 'reference' &&
+      segment.reference.source === 'node_output' &&
+      segment.reference.nodeId === ragNode.id &&
+      segment.reference.path.length === 1 &&
+      segment.reference.path[0] === 'context',
+  );
+  if (!includesRagContext) {
+    issues.push({
+      code: 'UNGROUNDED_RAG_WORKFLOW',
+      nodeId: transformNode.id,
+      nodeType: transformNode.type,
+      path: ['nodes', transformNode.id, 'config', 'rules'],
+      message: `TRANSFORM output '${targetKey}' must include retrieved context via node_output.${ragNode.id}.context.`,
+    });
+  }
+
+  if (ragConfig.query.type === 'reference') {
+    const queryRef = ragConfig.query.reference;
+    const includesMatchingQueryRef = effectiveRule.segments.some(
+      (segment) =>
+        segment.type === 'reference' &&
+        areSameValueReference(segment.reference, queryRef, inputNode.id),
+    );
+    if (!includesMatchingQueryRef) {
+      issues.push({
+        code: 'UNGROUNDED_RAG_WORKFLOW',
+        nodeId: transformNode.id,
+        nodeType: transformNode.type,
+        path: ['nodes', transformNode.id, 'config', 'rules'],
+        message: `TRANSFORM output '${targetKey}' must include the same question reference used by RAG node '${ragNode.id}'.`,
+      });
+    }
+  } else {
+    const literalQuery = ragConfig.query.value.trim();
+    if (!templateIncludesLiteralText(effectiveRule.segments, literalQuery)) {
+      issues.push({
+        code: 'UNGROUNDED_RAG_WORKFLOW',
+        nodeId: transformNode.id,
+        nodeType: transformNode.type,
+        path: ['nodes', transformNode.id, 'config', 'rules'],
+        message: `TRANSFORM output '${targetKey}' must include the literal query text configured on RAG node '${ragNode.id}'.`,
+      });
+    }
+  }
+}
+
+function normalizeInputRef(
+  ref: ValueReference,
+  inputNodeId: string,
+): { readonly field: string; readonly path: readonly string[] } | null {
+  if (ref.source === 'input') {
+    return { field: ref.field, path: ref.path };
+  }
+  if (ref.source === 'node_output' && ref.nodeId === inputNodeId && ref.path.length >= 1) {
+    const [field, ...rest] = ref.path;
+    return field ? { field, path: rest } : null;
+  }
+  return null;
+}
+
+function areSameValueReference(
+  left: ValueReference,
+  right: ValueReference,
+  inputNodeId: string,
+): boolean {
+  const normLeft = normalizeInputRef(left, inputNodeId);
+  const normRight = normalizeInputRef(right, inputNodeId);
+  if (normLeft !== null && normRight !== null) {
+    return (
+      normLeft.field === normRight.field &&
+      normLeft.path.length === normRight.path.length &&
+      normLeft.path.every((segment, idx) => segment === normRight.path[idx])
+    );
+  }
+  if (left.source !== right.source) {
+    return false;
+  }
+  if (left.source === 'node_output' && right.source === 'node_output') {
+    return (
+      left.nodeId === right.nodeId &&
+      left.path.length === right.path.length &&
+      left.path.every((segment, idx) => segment === right.path[idx])
+    );
+  }
+  return false;
+}
+
+const WORD_CHAR_PATTERN = /[\p{L}\p{M}\p{N}_]/u;
+
+function isWordCodePoint(codePoint: number | undefined): boolean {
+  if (codePoint === undefined) {
+    return false;
+  }
+  return WORD_CHAR_PATTERN.test(String.fromCodePoint(codePoint));
+}
+
+function getPreviousCodePoint(text: string, index: number): number | undefined {
+  if (index <= 0) {
+    return undefined;
+  }
+  const prevUnit = text.charCodeAt(index - 1);
+  // Handle UTF-16 surrogate pairs cleanly for non-BMP Unicode letters/symbols.
+  if (prevUnit >= 0xdc00 && prevUnit <= 0xdfff && index >= 2) {
+    const highUnit = text.charCodeAt(index - 2);
+    if (highUnit >= 0xd800 && highUnit <= 0xdbff) {
+      return text.codePointAt(index - 2);
+    }
+  }
+  return text.codePointAt(index - 1);
+}
+
+function getLastCodePoint(text: string): number | undefined {
+  return getPreviousCodePoint(text, text.length);
+}
+
+function containsBoundaryAwareLiteral(haystack: string, needle: string): boolean {
+  if (needle.length === 0) {
+    return false;
+  }
+  const startsWithWord = isWordCodePoint(needle.codePointAt(0));
+  const endsWithWord = isWordCodePoint(getLastCodePoint(needle));
+
+  let searchFrom = 0;
+  while (searchFrom <= haystack.length - needle.length) {
+    const idx = haystack.indexOf(needle, searchFrom);
+    if (idx === -1) {
+      return false;
+    }
+    const endIdx = idx + needle.length;
+    const leftOk =
+      !startsWithWord || idx === 0 || !isWordCodePoint(getPreviousCodePoint(haystack, idx));
+    const rightOk =
+      !endsWithWord || endIdx === haystack.length || !isWordCodePoint(haystack.codePointAt(endIdx));
+    if (leftOk && rightOk) {
+      return true;
+    }
+    searchFrom = idx + 1;
+  }
+  return false;
+}
+
+function templateIncludesLiteralText(
+  segments: readonly TemplateSegment[],
+  needle: string,
+): boolean {
+  let contiguousRun = '';
+  for (const segment of segments) {
+    if (segment.type === 'text') {
+      contiguousRun += segment.text;
+    } else {
+      if (contiguousRun.length > 0 && containsBoundaryAwareLiteral(contiguousRun, needle)) {
+        return true;
+      }
+      contiguousRun = '';
+    }
+  }
+  return contiguousRun.length > 0 && containsBoundaryAwareLiteral(contiguousRun, needle);
 }

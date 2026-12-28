@@ -3,6 +3,7 @@ import { WorkflowNodeSchema } from './workflow-node.js';
 import { InputNodeConfigSchema } from './node-configs/input-config.js';
 import { TransformNodeConfigSchema } from './node-configs/transform-config.js';
 import { ConditionNodeConfigSchema } from './node-configs/condition-config.js';
+import { RagNodeConfigSchema } from './node-configs/rag-config.js';
 import { LlmNodeConfigSchema } from './node-configs/llm-config.js';
 import { McpToolNodeConfigSchema } from './node-configs/mcp-tool-config.js';
 import { ApprovalNodeConfigSchema } from './node-configs/approval-config.js';
@@ -49,6 +50,20 @@ export const ConfiguredConditionNodeSchema = z
   .strict();
 
 export type ConfiguredConditionNode = z.infer<typeof ConfiguredConditionNodeSchema>;
+
+/**
+ * Fully configured RAG retrieval workflow node schema.
+ */
+export const ConfiguredRagNodeSchema = z
+  .object({
+    id: WorkflowNodeSchema.shape.id,
+    type: z.literal('RAG'),
+    position: WorkflowNodeSchema.shape.position,
+    config: RagNodeConfigSchema,
+  })
+  .strict();
+
+export type ConfiguredRagNode = z.infer<typeof ConfiguredRagNodeSchema>;
 
 /**
  * Fully configured LLM workflow node schema.
@@ -107,7 +122,7 @@ export const ConfiguredOutputNodeSchema = z
 export type ConfiguredOutputNode = z.infer<typeof ConfiguredOutputNodeSchema>;
 
 /**
- * Discriminated union of all seven fully configured workflow node variants,
+ * Discriminated union of all eight fully configured workflow node variants,
  * discriminated on property `type`.
  *
  * Validates that a node has a valid ID, coordinates, and complete type-appropriate configuration.
@@ -118,6 +133,7 @@ export const ConfiguredWorkflowNodeSchema = z.discriminatedUnion('type', [
   ConfiguredInputNodeSchema,
   ConfiguredTransformNodeSchema,
   ConfiguredConditionNodeSchema,
+  ConfiguredRagNodeSchema,
   ConfiguredLlmNodeSchema,
   ConfiguredMcpToolNodeSchema,
   ConfiguredApprovalNodeSchema,

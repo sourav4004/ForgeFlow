@@ -2,6 +2,7 @@ import type {
   InputNodeConfig,
   LlmNodeConfig,
   OutputNodeConfig,
+  RagNodeConfig,
   TransformNodeConfig,
 } from '@flowforge/contracts';
 import type {
@@ -12,10 +13,10 @@ import type {
   Prisma,
 } from '@flowforge/database';
 
-export type SupportedRuntimeNodeType = 'INPUT' | 'TRANSFORM' | 'LLM' | 'OUTPUT';
+export type SupportedRuntimeNodeType = 'INPUT' | 'RAG' | 'TRANSFORM' | 'LLM' | 'OUTPUT';
 
 export type SupportedNodeConfig =
-  InputNodeConfig | TransformNodeConfig | LlmNodeConfig | OutputNodeConfig;
+  InputNodeConfig | RagNodeConfig | TransformNodeConfig | LlmNodeConfig | OutputNodeConfig;
 
 export interface LinearWorkflowNodePlan<
   TType extends SupportedRuntimeNodeType = SupportedRuntimeNodeType,
@@ -28,6 +29,7 @@ export interface LinearWorkflowNodePlan<
 
 export interface LinearWorkflowExecutionPlan {
   readonly inputNode: LinearWorkflowNodePlan<'INPUT', InputNodeConfig>;
+  readonly ragNode?: LinearWorkflowNodePlan<'RAG', RagNodeConfig>;
   readonly transformNode?: LinearWorkflowNodePlan<'TRANSFORM', TransformNodeConfig>;
   readonly llmNode?: LinearWorkflowNodePlan<'LLM', LlmNodeConfig>;
   readonly outputNode: LinearWorkflowNodePlan<'OUTPUT', OutputNodeConfig>;

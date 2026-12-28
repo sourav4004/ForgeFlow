@@ -4,6 +4,7 @@ import type { WorkflowGraph } from './workflow-graph.js';
 import { InputNodeConfigSchema } from './node-configs/input-config.js';
 import { TransformNodeConfigSchema } from './node-configs/transform-config.js';
 import { ConditionNodeConfigSchema } from './node-configs/condition-config.js';
+import { RagNodeConfigSchema } from './node-configs/rag-config.js';
 import { LlmNodeConfigSchema } from './node-configs/llm-config.js';
 import { McpToolNodeConfigSchema } from './node-configs/mcp-tool-config.js';
 import { ApprovalNodeConfigSchema } from './node-configs/approval-config.js';
@@ -116,6 +117,7 @@ const NODE_CONFIG_SCHEMAS = {
   INPUT: InputNodeConfigSchema,
   TRANSFORM: TransformNodeConfigSchema,
   CONDITION: ConditionNodeConfigSchema,
+  RAG: RagNodeConfigSchema,
   LLM: LlmNodeConfigSchema,
   MCP_TOOL: McpToolNodeConfigSchema,
   APPROVAL: ApprovalNodeConfigSchema,

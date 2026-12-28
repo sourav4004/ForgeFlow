@@ -481,6 +481,7 @@ describe('INPUT Node Configuration Schema', () => {
         'INPUT',
         'TRANSFORM',
         'CONDITION',
+        'RAG',
         'LLM',
         'MCP_TOOL',
         'APPROVAL',

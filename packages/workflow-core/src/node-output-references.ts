@@ -249,6 +249,21 @@ export function extractNodeOutputReferences(graph: WorkflowGraph): ExtractedNode
         break;
       }
 
+      case 'RAG': {
+        if (
+          node.config.query.type === 'reference' &&
+          node.config.query.reference.source === 'node_output'
+        ) {
+          references.push({
+            consumerIndex: nodeIndex,
+            consumerId,
+            targetNodeId: node.config.query.reference.nodeId,
+            path: ['nodes', nodeIndex, 'config', 'query', 'reference', 'nodeId'],
+          });
+        }
+        break;
+      }
+
       case 'LLM': {
         if (
           node.config.prompt.type === 'reference' &&

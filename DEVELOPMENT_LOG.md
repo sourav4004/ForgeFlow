@@ -1558,10 +1558,10 @@ To maintain technical integrity and prevent false assumptions, verification evid
   - Historical `PENDING` executions created before Phase 3D-B.1 are NOT auto-mutated; inspect and safely drain them via the worker preflight path or a reviewed operator script after backup.
   - If repeated transient DB outages exhaust configured BullMQ retries during preflight rejection, the execution can remain `PENDING` while the BullMQ job sits in `failed` until a reconciliation sweep is added.
 
-### Milestone 3E-A — Secure Document Ingestion & Vector Retrieval Foundation (incl. 3E-A.1 Hardening)
+### Milestone 3E-A — Secure Document Ingestion & Vector Retrieval Foundation (incl. 3E-A.1–3E-A.4)
 
-- **Date**: 2026-12-23
-- **Status**: `IN PROGRESS` (Hardening fixes implemented; pending final manual review, local collation rebuild, and live `FLOWFORGE_LIVE_RAG=1` verification with rotated key)
+- **Date**: 2026-12-27
+- **Status**: `COMPLETED` (Committed at `41368e8`, GitHub Actions passed, local PostgreSQL cutover completed, live Gemini RAG acceptance passed)
 - **Scope**: Implement workspace-scoped document upload, private local storage, PostgreSQL + `pgvector` persistence (`vector(768)`), transactional outbox dispatch (`DOCUMENT_INGESTION_REQUESTED`), BullMQ ingestion queue (`flowforge-document-ingestion`), local PDF/TXT/MD extraction (`unpdf@3.1.0`), deterministic page-aware chunking (`2000`/`200`), official `@google/genai` `gemini-embedding-2` adapter (per-chunk calls with bounded concurrency `3`, task-prefixed input text, no fallback to `gemini-embedding-001`), worker-side exact cosine retrieval repository (`DocumentRetrievalRepository`), `/app/documents` frontend Document Library, and Phase 3E-A.1 hardening (final-attempt terminal failure handling, `'skipped_failed'` outcome, workspace-keyed Document UI isolation, pre-buffering upload auth + dynamic `DOCUMENT_MAX_BYTES` HTTP `413`, batched multi-row vector inserts, coordinated embedding cancellation & secret redaction, PDF page-count pre-check + proxy cleanup, and repo-root storage containment).
 - **Files Created**:
   - `packages/contracts/src/document/document-contracts.ts`, `packages/contracts/test/document-contracts.spec.ts`
@@ -1612,9 +1612,46 @@ To maintain technical integrity and prevent false assumptions, verification evid
 
 ## 4. Upcoming Work
 
-### Phase 3E-B — RAG Retrieval Workflow Node & Grounded Generation
+### Milestone 3E-B.1 — RAG Workflow Node Contracts & Static Validation
 
-- Integrate `DocumentRetrievalRepository` + `GeminiEmbeddingProvider` as a real `RAG` workflow node wired to the existing Gemini `LLM` node, followed by general DAG topological/parallel scheduling, `CONDITION` branching and joins, configurable node retry policies, MCP tool executors, `WAITING_FOR_APPROVAL` pause/resume, and Redis Pub/Sub SSE event streaming.
+- **Date**: 2026-12-27
+- **Status**: `COMPLETED` (pending developer review and manual commit)
+- **Scope**: Introduce `RAG` as a first-class workflow node across `@flowforge/contracts` and `@flowforge/workflow-core` static validation while preserving runtime incompatibility (`linear-v1`) until worker retrieval execution is built in Phase 3E-B.2.
+- **Verification**: `[AGENT-LOCAL]` — see Phase 3E-B.1 report for exact test/typecheck/lint/build results.
+- **Known Limitations**:
+  - `RAG` is statically valid and publishable (`checks_passed`) but explicitly rejected at API execution admission (`422 WORKFLOW_RUNTIME_UNSUPPORTED`) and worker preflight (`UnsupportedNodeOperationError`) until Phase 3E-B.2.
+  - Downstream `LLM` grounding combining original question + retrieved context currently uses an intermediate `TRANSFORM` `template_string` node (`INPUT → RAG → TRANSFORM → LLM → OUTPUT`) so `LlmNodeConfigSchema` stays untouched and untrusted document content never enters `systemInstruction`.
+  - No frontend editor button/inspector for `RAG` yet (deferred to Phase 3E-B.2+).
+
+### Milestone 3E-B.2 — RAG Worker Execution Engine
+
+- **Date**: 2026-12-27
+- **Status**: `COMPLETED` (pending developer review and manual commit)
+- **Scope**: Enable grounded `INPUT → RAG → TRANSFORM → LLM → OUTPUT` execution inside `apps/worker` and `linear-v1` runtime compatibility while keeping all other RAG shapes (`INPUT → RAG → LLM → OUTPUT`, `INPUT → RAG → OUTPUT`, `INPUT → RAG → TRANSFORM → OUTPUT`, branching RAG) rejected. Add deterministic `, c."id" ASC` tie-breaker in `DocumentRetrievalRepository.searchSimilarChunks`, implement `RagNodeExecutor` (`resolveRagQueryText`, authoritative `context.workspaceId`, `GeminiEmbeddingProvider.embedQuery`, `DocumentRetrievalRepository.searchSimilarChunks`, sanitized header/separator bounded context assembly, cosine drift validation/clamping, metadata check across all returned rows, `RagRetrievalResultSchema` validation, secret/SQL redaction without raw `cause`), add `RAG_PROVIDER_NOT_CONFIGURED`/`RAG_PROVIDER_FAILED`/`RAG_RETRIEVAL_FAILED` error classes and queue mappings, and wire into `DeterministicWorkflowRunner` and `FlowForgeWorkerService`.
+- **Verification**: `[AGENT-LOCAL]` — see Phase 3E-B.2 report for exact offline, live PostgreSQL 17/pgvector, and live API/worker integration results.
+- **Known Limitations**:
+  - `DeterministicWorkflowRunner` marks `Execution` terminal `FAILED` on `RAG` errors, so BullMQ maps `RAG_*` errors to `UnrecoverableError` to prevent duplicate `ALREADY_TERMINAL` retries; fine-grained `retryable` metadata is preserved on `ExecutionFailureInput` for observability.
+  - Crash window between completing read-only `embedQuery`/retrieval and committing `completeNodeAttempt` causes safe re-execution on attempt 2 during expired-lease recovery; `COMPLETED` `RAG` checkpoints are reused with zero re-embedding or re-retrieval.
+  - `LLM_PROMPT_LITERAL_MAX_LENGTH` (`10,000`) bounds authored literals only; resolved reference prompts passed into `LLM` via `TRANSFORM` do not enforce a runtime character cap beyond `MAX_NODE_OUTPUT_BYTES` (`256 KiB`).
+
+### Milestone 3E-B.2.1 — RAG Runtime Hardening
+
+- **Date**: 2026-12-27
+- **Status**: `COMPLETED` (pending developer review and manual commit)
+- **Scope**: Address five review findings on Phase 3E-B.2: (1) minimize `ExecutionJobOutcome` in BullMQ return values and `QueueEvents` to `{ action, executionId, outboxEventId, status, reason? }`; (2) enforce grounded RAG data-flow validation (`UNGROUNDED_RAG_WORKFLOW`) in `validateWorkflowRuntimeCompatibility` covering literal and reference queries, last-write-wins `TRANSFORM` rule resolution, and LLM prompt sourcing; (3) add real BullMQ + Redis + PostgreSQL 17/pgvector integration suite (`rag-outbox-bullmq.spec.ts`) verifying E2E execution, Redis/log minimization, duplicate delivery, cross-workspace isolation, checkpoint reuse, empty retrieval, and terminal failures; (4) disable `@google/genai`'s hidden 5-attempt `embedContent` retry loop (`httpOptions.retryOptions.attempts = 1`) and add bounded abort-aware equal-jitter in-process retries (`3` attempts) for transient read-only RAG embedding/retrieval calls without retrying permanent errors or changing uncertain LLM rules; (5) introduce and enforce `RAG_RESOLVED_PROMPT_MAX_CHARS = 40,000` on grounded RAG workflows before `LlmInvocation` creation while leaving non-RAG workflows untouched.
+- **Verification**: `[AGENT-LOCAL]` — see Phase 3E-B.2.1 report for exact test/typecheck/lint/build and patch integrity metadata.
+- **Known Limitations**:
+  - Worst-case transient embedding timeout wall-clock is `3 × embeddingRequestTimeoutMs + <= 600ms` backoff (still bounded and cancelled immediately on lease loss).
+  - Non-RAG reference prompts remain bounded only by `MAX_NODE_OUTPUT_BYTES` (`256 KiB`).
+
+### Milestone 3E-B.2.2 — Targeted Correctness Fixes (Literal Boundary & Fail-Closed Retry Classification)
+
+- **Date**: 2026-12-27
+- **Status**: `COMPLETED` (pending developer review and manual commit)
+- **Scope**: (1) Replace `contiguousRun.includes(needle)` in `packages/workflow-core/src/runtime-compatibility.ts` with Unicode word-boundary matching (`[\p{L}\p{M}\p{N}_]`, surrogate-pair aware) so literal `"text"` no longer matches `"Context:"` while preserving multi-segment contiguous runs, punctuation, and Unicode queries; (2) add optional `transientNetwork` flag on `EmbeddingProviderError` (`GeminiEmbeddingProvider`) without changing existing document-ingestion `retryable` semantics, and tighten `RagNodeExecutor` to retry **only** explicitly transient embedding errors (`EMBEDDING_RATE_LIMITED`, `EMBEDDING_TIMEOUT`, `EMBEDDING_PROVIDER_UNAVAILABLE` with HTTP `5xx` or `transientNetwork: true`) and established transient Prisma/PostgreSQL/socket codes (`P1001`/`P1002`/`P1008`/`P1017`/`P2024`/`P2034`, SQLSTATE `08000`/`08001`/`08003`/`08004`/`08006`/`40001`/`40P01`/`53300`/`55P03`/`57P01`/`57P02`/`57P03`, socket `ECONNRESET`/`ECONNREFUSED`/`ETIMEDOUT`/`EPIPE`/`EAI_AGAIN`/`UND_ERR_*`), failing closed on all unknown, domain, syntax, and programming errors.
+- **Verification**: `[AGENT-LOCAL]` — see Phase 3E-B.2.2 report for exact verification counts and patch integrity metadata.
+
+  - Frontend `RAG` editor node/inspector and live Gemini workflow E2E remain deferred to Phase 3E-B.3+.
 
 ---
 

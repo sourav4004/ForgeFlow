@@ -166,10 +166,10 @@ describe('ConfiguredWorkflowNode Composition and Discriminated Union', () => {
   // TypeScript Type Inference Verification (Section 12)
   // =========================================================================
   describe('TypeScript Type Inference Verification', () => {
-    it('infers ConfiguredWorkflowNode.type as exactly the 7 approved WorkflowNodeTypes', () => {
+    it('infers ConfiguredWorkflowNode.type as exactly the 8 approved WorkflowNodeTypes', () => {
       expectTypeOf<ConfiguredWorkflowNode['type']>().toEqualTypeOf<WorkflowNodeType>();
       expectTypeOf<WorkflowNodeType>().toEqualTypeOf<
-        'INPUT' | 'TRANSFORM' | 'CONDITION' | 'LLM' | 'MCP_TOOL' | 'APPROVAL' | 'OUTPUT'
+        'INPUT' | 'TRANSFORM' | 'CONDITION' | 'RAG' | 'LLM' | 'MCP_TOOL' | 'APPROVAL' | 'OUTPUT'
       >();
     });
 
@@ -888,17 +888,18 @@ describe('ConfiguredWorkflowNode Composition and Discriminated Union', () => {
       expect(ConfiguredWorkflowNodeSchema.safeParse(dummyMcpNode).success).toBe(true);
     });
 
-    it('40. verifies all seven node types are enumerated by WorkflowNodeTypeSchema', () => {
+    it('40. verifies all eight node types are enumerated by WorkflowNodeTypeSchema', () => {
       expect(WorkflowNodeTypeSchema.options).toEqual([
         'INPUT',
         'TRANSFORM',
         'CONDITION',
+        'RAG',
         'LLM',
         'MCP_TOOL',
         'APPROVAL',
         'OUTPUT',
       ]);
-      expect(WorkflowNodeTypeSchema.options).toHaveLength(7);
+      expect(WorkflowNodeTypeSchema.options).toHaveLength(8);
     });
   });
 });

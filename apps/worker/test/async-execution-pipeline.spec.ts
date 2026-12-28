@@ -463,7 +463,20 @@ describe('Phase 3D-A Worker Config, Redis Safety, Queue Contracts, Relay & Consu
           executionLeaseDurationMs: 60_000,
         },
       );
-      expect(validOutcome).toEqual({ action: 'completed', result: completedResult });
+      expect(validOutcome).toEqual({
+        action: 'completed',
+        executionId: 'exec_1',
+        outboxEventId: 'evt_1',
+        status: 'COMPLETED',
+      });
+      expect(Object.keys(validOutcome).sort()).toEqual([
+        'action',
+        'executionId',
+        'outboxEventId',
+        'status',
+      ]);
+      expect('result' in validOutcome).toBe(false);
+      expect('output' in validOutcome).toBe(false);
       expect(runner.runExecution).toHaveBeenNthCalledWith(1, 'exec_1', {
         leaseDurationMs: 60_000,
         recoverExpiredLease: true,
@@ -480,7 +493,14 @@ describe('Phase 3D-A Worker Config, Redis Safety, Queue Contracts, Relay & Consu
           executionLeaseDurationMs: 60_000,
         },
       );
-      expect(dupOutcome).toEqual({ action: 'skipped_duplicate', result: duplicateResult });
+      expect(dupOutcome).toEqual({
+        action: 'skipped_duplicate',
+        executionId: 'exec_2',
+        outboxEventId: 'evt_2',
+        status: 'COMPLETED',
+        reason: 'ALREADY_TERMINAL',
+      });
+      expect('result' in dupOutcome).toBe(false);
     });
 
     it('rejects malformed payloads and deterministic workflow errors with UnrecoverableError, while retrying persistence errors', async () => {

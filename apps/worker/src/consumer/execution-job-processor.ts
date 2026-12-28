@@ -1,3 +1,4 @@
+import type { ExecutionStatus } from '@flowforge/database';
 import { UnrecoverableError, Worker, type ConnectionOptions, type Job } from 'bullmq';
 import {
   MalformedQueueJobError,
@@ -5,7 +6,7 @@ import {
 } from '../queue/execution-queue-contracts.js';
 import type { DeterministicWorkflowRunner } from '../runtime/deterministic-workflow-runner.js';
 import { WorkflowRuntimeError } from '../runtime/runtime-errors.js';
-import type { ExecuteWorkflowResult, RuntimeLogger } from '../runtime/runtime-types.js';
+import type { ExecutionAdmissionRejectionReason, RuntimeLogger } from '../runtime/runtime-types.js';
 
 export interface ProcessExecutionJobDependencies {
   readonly runner: Pick<DeterministicWorkflowRunner, 'runExecution'>;
@@ -15,9 +16,25 @@ export interface ProcessExecutionJobDependencies {
   readonly logger?: RuntimeLogger;
 }
 
+/**
+ * Minimal operational BullMQ acknowledgement returned to Redis / QueueEvents.
+ * Intentionally excludes execution inputs/outputs, RAG context/chunks, prompts,
+ * node checkpoints, and event histories so sensitive workflow data never enters Redis.
+ */
 export type ExecutionJobOutcome =
-  | { readonly action: 'completed'; readonly result: ExecuteWorkflowResult }
-  | { readonly action: 'skipped_duplicate'; readonly result: ExecuteWorkflowResult };
+  | {
+      readonly action: 'completed';
+      readonly executionId: string;
+      readonly outboxEventId: string;
+      readonly status: ExecutionStatus;
+    }
+  | {
+      readonly action: 'skipped_duplicate';
+      readonly executionId: string;
+      readonly outboxEventId: string;
+      readonly status: ExecutionStatus;
+      readonly reason: ExecutionAdmissionRejectionReason;
+    };
 
 const NON_RETRYABLE_RUNTIME_ERROR_CODES = new Set([
   'UNSUPPORTED_WORKFLOW_SHAPE',
@@ -29,6 +46,12 @@ const NON_RETRYABLE_RUNTIME_ERROR_CODES = new Set([
   'LLM_PROVIDER_NOT_CONFIGURED',
   'LLM_PROVIDER_FAILED',
   'LLM_OUTCOME_UNKNOWN',
+  // DeterministicWorkflowRunner marks Execution terminal FAILED on RAG errors, so BullMQ
+  // retries would only hit ALREADY_TERMINAL; fine-grained retryable metadata is preserved
+  // on the persisted ExecutionFailureInput for observability and future retry policies.
+  'RAG_PROVIDER_NOT_CONFIGURED',
+  'RAG_PROVIDER_FAILED',
+  'RAG_RETRIEVAL_FAILED',
   'EXECUTION_LEASE_LOST',
   'RESOURCE_NOT_FOUND',
 ]);
@@ -79,10 +102,21 @@ export async function processExecutionQueueJob(
         reason: result.reason,
         currentStatus: result.currentStatus,
       });
-      return { action: 'skipped_duplicate', result };
+      return {
+        action: 'skipped_duplicate',
+        executionId: jobData.executionId,
+        outboxEventId: jobData.outboxEventId,
+        status: result.currentStatus,
+        reason: result.reason,
+      };
     }
 
-    return { action: 'completed', result };
+    return {
+      action: 'completed',
+      executionId: jobData.executionId,
+      outboxEventId: jobData.outboxEventId,
+      status: result.execution.status,
+    };
   } catch (error) {
     if (error instanceof WorkflowRuntimeError) {
       if (NON_RETRYABLE_RUNTIME_ERROR_CODES.has(error.code)) {

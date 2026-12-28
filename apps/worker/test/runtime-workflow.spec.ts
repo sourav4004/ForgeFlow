@@ -965,5 +965,61 @@ describe('Phase 3A Deterministic Workflow Runtime (Offline Unit Tests)', () => {
       expect(rejectPendingExecutionPreflight).not.toHaveBeenCalled();
       expect(nodeMock.startNodeAttempt).not.toHaveBeenCalled();
     });
+
+    it('rejects a publishable INPUT -> RAG -> LLM -> OUTPUT workflow during linear preflight planning', () => {
+      const ragGraph: WorkflowGraph = {
+        nodes: [
+          {
+            id: 'input-1',
+            type: 'INPUT',
+            position: { x: 0, y: 0 },
+            config: { fields: [{ name: 'question', type: 'string', required: true }] },
+          },
+          {
+            id: 'rag-1',
+            type: 'RAG',
+            position: { x: 200, y: 0 },
+            config: {
+              query: {
+                type: 'reference',
+                reference: { source: 'input', field: 'question', path: [] },
+              },
+            },
+          },
+          {
+            id: 'llm-1',
+            type: 'LLM',
+            position: { x: 400, y: 0 },
+            config: {
+              provider: 'gemini',
+              prompt: {
+                type: 'reference',
+                reference: { source: 'node_output', nodeId: 'rag-1', path: ['context'] },
+              },
+            },
+          },
+          {
+            id: 'output-1',
+            type: 'OUTPUT',
+            position: { x: 600, y: 0 },
+            config: {
+              payloadMapping: {
+                answer: {
+                  type: 'reference',
+                  reference: { source: 'node_output', nodeId: 'llm-1', path: ['text'] },
+                },
+              },
+            },
+          },
+        ],
+        edges: [
+          { id: 'e1', source: 'input-1', target: 'rag-1' },
+          { id: 'e2', source: 'rag-1', target: 'llm-1' },
+          { id: 'e3', source: 'llm-1', target: 'output-1' },
+        ],
+      };
+
+      expect(() => planPhase3ALinearWorkflow(ragGraph)).toThrow(UnsupportedWorkflowShapeError);
+    });
   });
 });

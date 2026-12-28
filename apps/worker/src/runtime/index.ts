@@ -9,6 +9,9 @@ export {
   LlmProviderNotConfiguredError,
   LlmProviderRequestError,
   LlmOutcomeUnknownError,
+  RagProviderNotConfiguredError,
+  RagProviderRequestError,
+  RagRetrievalError,
   ExecutionLeaseLostError,
   RuntimePersistenceError,
   toSanitizedExecutionFailureInput,
@@ -49,6 +52,17 @@ export {
   OutputNodeExecutor,
   NodeExecutorRegistry,
 } from './node-executors.js';
+
+export {
+  RagNodeExecutor,
+  RAG_CONTEXT_SEPARATOR,
+  RAG_TRANSIENT_MAX_ATTEMPTS,
+  RAG_RETRY_BASE_DELAY_MS,
+  RAG_RETRY_MAX_DELAY_MS,
+  resolveRagQueryText,
+  isTransientDatabaseError,
+  type RagNodeExecutorOptions,
+} from './rag-node-executor.js';
 
 export {
   DeterministicWorkflowRunner,

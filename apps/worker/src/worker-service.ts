@@ -1,6 +1,7 @@
 import {
   createPrismaClient,
   DocumentRepository,
+  DocumentRetrievalRepository,
   ExecutionLifecycleRepository,
   LlmInvocationRepository,
   LocalPrivateDocumentStorage,
@@ -88,6 +89,7 @@ export class FlowForgeWorkerService {
     this.documentRepo = new DocumentRepository(this.prisma);
     const nodeRepo = new NodeExecutionRepository(this.prisma);
     const llmInvocationRepo = new LlmInvocationRepository(this.prisma);
+    const retrievalRepo = new DocumentRetrievalRepository(this.prisma);
     const outboxRepo = new OutboxDeliveryRepository(this.prisma);
     const llmProvider = config.llm
       ? new GeminiLlmProvider({
@@ -114,6 +116,9 @@ export class FlowForgeWorkerService {
       llmInvocationRepo,
       llmProvider,
       ...(config.llm ? { llmRequestTimeoutMs: config.llm.requestTimeoutMs } : {}),
+      retrievalRepo,
+      embeddingProvider,
+      ...(config.embedding ? { embeddingRequestTimeoutMs: config.embedding.requestTimeoutMs } : {}),
       logger: this.logger,
     });
 

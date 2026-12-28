@@ -10,6 +10,9 @@ export type WorkflowRuntimeErrorCode =
   | 'LLM_PROVIDER_NOT_CONFIGURED'
   | 'LLM_PROVIDER_FAILED'
   | 'LLM_OUTCOME_UNKNOWN'
+  | 'RAG_PROVIDER_NOT_CONFIGURED'
+  | 'RAG_PROVIDER_FAILED'
+  | 'RAG_RETRIEVAL_FAILED'
   | 'EXECUTION_LEASE_LOST'
   | 'NODE_STATE_CONFLICT'
   | 'EXECUTION_LIFECYCLE_CONFLICT'
@@ -97,6 +100,41 @@ export class LlmOutcomeUnknownError extends WorkflowRuntimeError {
   }
 }
 
+export class RagProviderNotConfiguredError extends WorkflowRuntimeError {
+  constructor(message: string, options?: ErrorOptions) {
+    super('RAG_PROVIDER_NOT_CONFIGURED', message, options);
+  }
+}
+
+export class RagProviderRequestError extends WorkflowRuntimeError {
+  public readonly providerCode: string | undefined;
+  public readonly httpStatus: number | undefined;
+  public readonly retryable: boolean;
+
+  constructor(
+    message: string,
+    options?: ErrorOptions & {
+      readonly providerCode?: string;
+      readonly httpStatus?: number;
+      readonly retryable?: boolean;
+    },
+  ) {
+    super('RAG_PROVIDER_FAILED', message, options);
+    this.providerCode = options?.providerCode;
+    this.httpStatus = options?.httpStatus;
+    this.retryable = options?.retryable ?? false;
+  }
+}
+
+export class RagRetrievalError extends WorkflowRuntimeError {
+  public readonly retryable: boolean;
+
+  constructor(message: string, options?: ErrorOptions & { readonly retryable?: boolean }) {
+    super('RAG_RETRIEVAL_FAILED', message, options);
+    this.retryable = options?.retryable ?? false;
+  }
+}
+
 export class ExecutionLeaseLostError extends WorkflowRuntimeError {
   constructor(message: string, options?: ErrorOptions) {
     super('EXECUTION_LEASE_LOST', message, options);
@@ -145,6 +183,30 @@ export function toSanitizedExecutionFailureInput(error: unknown): ExecutionFailu
         ambiguousOutcome: true,
         ...(error.providerCode !== undefined ? { providerCode: error.providerCode } : {}),
       },
+    };
+  }
+
+  if (error instanceof RagProviderRequestError) {
+    return {
+      code: error.code,
+      message: error.message,
+      retryable: error.retryable,
+      ...(error.providerCode !== undefined || error.httpStatus !== undefined
+        ? {
+            details: {
+              ...(error.providerCode !== undefined ? { providerCode: error.providerCode } : {}),
+              ...(error.httpStatus !== undefined ? { httpStatus: error.httpStatus } : {}),
+            },
+          }
+        : {}),
+    };
+  }
+
+  if (error instanceof RagRetrievalError) {
+    return {
+      code: error.code,
+      message: error.message,
+      retryable: error.retryable,
     };
   }
 

@@ -1,4 +1,8 @@
-import { type DocumentMimeTypeDto } from '@flowforge/contracts';
+import {
+  DEFAULT_RETRIEVAL_TOP_K,
+  MAX_RETRIEVAL_TOP_K,
+  type DocumentMimeTypeDto,
+} from '@flowforge/contracts';
 import { type DocumentStatus } from '../client.js';
 import { type PaginationOptions } from '../repositories/pagination.js';
 
@@ -6,8 +10,7 @@ export const DEFAULT_DOCUMENT_LEASE_DURATION_MS = 60_000;
 export const MIN_DOCUMENT_LEASE_DURATION_MS = 1_000;
 export const MAX_DOCUMENT_LEASE_DURATION_MS = 600_000;
 
-export const MAX_RETRIEVAL_TOP_K = 50;
-export const DEFAULT_RETRIEVAL_TOP_K = 5;
+export { DEFAULT_RETRIEVAL_TOP_K, MAX_RETRIEVAL_TOP_K };
 
 /**
  * Public workspace-safe Document projection.

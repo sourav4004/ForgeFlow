@@ -971,4 +971,88 @@ describe('ExecutionRepository (mocked unit behavior)', () => {
       }),
     );
   });
+
+  it('rejects valid publishable RAG workflow versions at execution admission with WorkflowRuntimeUnsupportedError', async () => {
+    const ragDefinition = {
+      nodes: [
+        {
+          id: 'input-1',
+          type: 'INPUT',
+          position: { x: 0, y: 0 },
+          config: { fields: [{ name: 'question', type: 'string', required: true }] },
+        },
+        {
+          id: 'rag-1',
+          type: 'RAG',
+          position: { x: 200, y: 0 },
+          config: {
+            query: {
+              type: 'reference',
+              reference: { source: 'input', field: 'question', path: [] },
+            },
+          },
+        },
+        {
+          id: 'llm-1',
+          type: 'LLM',
+          position: { x: 400, y: 0 },
+          config: {
+            provider: 'gemini',
+            prompt: {
+              type: 'reference',
+              reference: { source: 'node_output', nodeId: 'rag-1', path: ['context'] },
+            },
+          },
+        },
+        {
+          id: 'output-1',
+          type: 'OUTPUT',
+          position: { x: 600, y: 0 },
+          config: {
+            payloadMapping: {
+              answer: {
+                type: 'reference',
+                reference: { source: 'node_output', nodeId: 'llm-1', path: ['text'] },
+              },
+            },
+          },
+        },
+      ],
+      edges: [
+        { id: 'e1', source: 'input-1', target: 'rag-1' },
+        { id: 'e2', source: 'rag-1', target: 'llm-1' },
+        { id: 'e3', source: 'llm-1', target: 'output-1' },
+      ],
+    };
+
+    const executionCreate = vi.fn();
+    const outboxCreate = vi.fn();
+    const tx = {
+      workspaceMember: { findUnique: vi.fn().mockResolvedValue({ role: WorkspaceRole.OWNER }) },
+      workflowVersion: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: 'ver-rag-1',
+          workflowId: 'wf-rag-1',
+          definition: ragDefinition,
+        }),
+      },
+      outboxEvent: { findUnique: vi.fn().mockResolvedValue(null), create: outboxCreate },
+      execution: { create: executionCreate },
+    };
+
+    const repo = new ExecutionRepository({
+      $transaction: vi.fn(async (cb: (client: unknown) => Promise<unknown>) => cb(tx)),
+    } as unknown as PrismaClient);
+
+    await expect(
+      repo.createExecutionRequest(actor, {
+        workflowId: 'wf-rag-1',
+        workflowVersionId: 'ver-rag-1',
+        idempotencyKey: 'rag-blocked-key',
+      }),
+    ).rejects.toThrow(WorkflowRuntimeUnsupportedError);
+
+    expect(executionCreate).not.toHaveBeenCalled();
+    expect(outboxCreate).not.toHaveBeenCalled();
+  });
 });

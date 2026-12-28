@@ -1095,4 +1095,74 @@ describe('@flowforge/database - Live PostgreSQL + pgvector Document Persistence 
     expect(rbAfter.leaseOwner).toBe('obs-worker');
     expect(rbAfter.leaseToken).toBe(dRollback.leaseToken);
   });
+
+  it('orders tied cosine distances and equal chunkIndex values deterministically by chunk id ASC', async () => {
+    const tieVector = makeBasisVector(19);
+    const createReadyDocWithChunk = async (label: string, chunkId: string) => {
+      const created = await docRepo.createDocumentWithOutbox(
+        { actorUserId: ownerUserId, workspaceId: workspaceAId },
+        {
+          displayName: label,
+          originalFilename: `${label.toLowerCase().replace(/\s+/g, '-')}.md`,
+          mimeType: 'text/markdown',
+          fileSizeBytes: 64,
+          sha256: randomUUID().replace(/-/g, '').repeat(2),
+          storageKey: `${randomUUID()}.bin`,
+        },
+      );
+      createdDocumentIds.add(created.document.id);
+      createdOutboxIds.add(created.outboxEventId);
+
+      const claimed = await docRepo.claimDocumentForIngestion(
+        'tie-worker',
+        created.document.id,
+        30_000,
+      );
+      expect(claimed.outcome).toBe('claimed');
+      await docRepo.finalizeDocumentReadyWithChunks('tie-worker', {
+        documentId: created.document.id,
+        expectedLeaseToken: claimed.leaseToken!,
+        pageCount: 1,
+        extractedCharacterCount: 24,
+        embeddingModel: DEFAULT_GEMINI_EMBEDDING_MODEL,
+        embeddingDimensions: DOCUMENT_EMBEDDING_DIMENSIONS,
+        parserVersion: DOCUMENT_PARSER_VERSION,
+        chunks: [
+          {
+            id: chunkId,
+            chunkIndex: 0,
+            content: `tie payload for ${label}`,
+            pageNumber: 1,
+            startOffset: 0,
+            endOffset: 24,
+            heading: null,
+            contentHash: '9'.repeat(64),
+            embeddingModel: DEFAULT_GEMINI_EMBEDDING_MODEL,
+            embeddingDimensions: DOCUMENT_EMBEDDING_DIMENSIONS,
+            embedding: tieVector,
+          },
+        ],
+      });
+      return created.document.id;
+    };
+
+    const chunkIdHigh = `tie_z_${suffix}`;
+    const chunkIdLow = `tie_a_${suffix}`;
+    const docHighId = await createReadyDocWithChunk('Tie High', chunkIdHigh);
+    const docLowId = await createReadyDocWithChunk('Tie Low', chunkIdLow);
+
+    const hits = await retrievalRepo.searchSimilarChunks({
+      workspaceId: workspaceAId,
+      embeddingModel: DEFAULT_GEMINI_EMBEDDING_MODEL,
+      embeddingDimensions: DOCUMENT_EMBEDDING_DIMENSIONS,
+      queryEmbedding: tieVector,
+      documentIds: [docHighId, docLowId],
+      topK: 2,
+    });
+
+    expect(hits.map((h) => h.id)).toEqual([chunkIdLow, chunkIdHigh]);
+    expect(hits[0]!.distance).toBe(hits[1]!.distance);
+    expect(hits[0]!.chunkIndex).toBe(0);
+    expect(hits[1]!.chunkIndex).toBe(0);
+  });
 });
