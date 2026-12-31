@@ -594,9 +594,22 @@ function sanitizeHeaderSegment(raw: string): string {
   return cleaned.replace(/\s+/g, ' ').trim();
 }
 
-function formatRagContextBlock(index: number, row: RetrievedDocumentChunk): string {
+export interface RagContextSourceItem {
+  readonly documentDisplayName: string;
+  readonly pageNumber: number | null;
+  readonly chunkIndex: number;
+  readonly content: string;
+}
+
+export function formatRagContextBlock(index: number, row: RagContextSourceItem): string {
   const safeName = sanitizeHeaderSegment(row.documentDisplayName) || 'Untitled Document';
   const pagePart = row.pageNumber !== null ? ` | p.${row.pageNumber}` : '';
   const header = `[Source ${index + 1} | ${safeName}${pagePart} | chunk ${row.chunkIndex}]`;
   return `${header}\n${row.content}`;
+}
+
+export function assembleRagContextFromChunks(chunks: readonly RagContextSourceItem[]): string {
+  return chunks
+    .map((chunk, index) => formatRagContextBlock(index, chunk))
+    .join(RAG_CONTEXT_SEPARATOR);
 }

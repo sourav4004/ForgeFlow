@@ -692,10 +692,23 @@ describe('Phase 3D-A Async Execution Engine E2E (Live PostgreSQL 17 + Redis/Bull
       expect(failedExec.output).toBeNull();
       expect((failedExec.error as Record<string, unknown>).code).toBe('TRANSFORM_EXECUTION_FAILED');
 
-      const failJob = await waitFor(async () => {
-        const job = await testQueue.getJob(buildExecutionBullMqJobId(failReq.outboxEventId));
-        return job && (await job.isFailed()) ? job : null;
-      });
+      const waitForJobTerminalSnapshot = async (
+        jobId: string,
+        targetState: 'completed' | 'failed',
+      ) => {
+        return waitFor(async () => {
+          const snapshot = await testQueue.getJob(jobId);
+          if (!snapshot || (await snapshot.getState()) !== targetState) {
+            return null;
+          }
+          return testQueue.getJob(jobId);
+        });
+      };
+
+      const failJob = await waitForJobTerminalSnapshot(
+        buildExecutionBullMqJobId(failReq.outboxEventId),
+        'failed',
+      );
       expect(failJob.attemptsMade).toBe(1);
 
       // 2. Duplicate delivery targeting already-FAILED execution completes cleanly without mutation
@@ -711,12 +724,7 @@ describe('Phase 3D-A Async Execution Engine E2E (Live PostgreSQL 17 + Redis/Bull
         },
         { jobId: `dup-terminal-${runSuffix}`, attempts: 1 },
       );
-      const dupWait = await waitFor(async () => {
-        if (!(await dupJob.isCompleted())) {
-          return null;
-        }
-        return testQueue.getJob(dupJob.id!);
-      });
+      const dupWait = await waitForJobTerminalSnapshot(dupJob.id!, 'completed');
       expect(dupWait.returnvalue).toEqual(expect.objectContaining({ action: 'skipped_duplicate' }));
       expect(
         await client.executionEvent.count({ where: { executionId: failReq.execution.id } }),
@@ -728,12 +736,7 @@ describe('Phase 3D-A Async Execution Engine E2E (Live PostgreSQL 17 + Redis/Bull
         { schemaVersion: 'bad', invalid: true } as never,
         { jobId: `malformed-${runSuffix}`, attempts: 3 },
       );
-      const badFailed = await waitFor(async () => {
-        if (!(await badJob.isFailed())) {
-          return null;
-        }
-        return testQueue.getJob(badJob.id!);
-      });
+      const badFailed = await waitForJobTerminalSnapshot(badJob.id!, 'failed');
       expect(badFailed.attemptsMade).toBe(1);
 
       // 4. Duplicate delivery against active unexpired RUNNING execution skips safely
@@ -765,12 +768,7 @@ describe('Phase 3D-A Async Execution Engine E2E (Live PostgreSQL 17 + Redis/Bull
         },
         { jobId: `active-dup-${runSuffix}`, attempts: 1 },
       );
-      const activeDupDone = await waitFor(async () => {
-        if (!(await activeDupJob.isCompleted())) {
-          return null;
-        }
-        return testQueue.getJob(activeDupJob.id!);
-      });
+      const activeDupDone = await waitForJobTerminalSnapshot(activeDupJob.id!, 'completed');
       expect(activeDupDone.returnvalue).toEqual({
         action: 'skipped_duplicate',
         executionId: activeReq.execution.id,

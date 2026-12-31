@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ReferenceBindingSchema } from '../primitives/value-binding.js';
 
 export const LLM_SUPPORTED_PROVIDERS = ['gemini'] as const;
+export const LLM_RESPONSE_MODES = ['text', 'grounded_rag_answer'] as const;
 export const LLM_MODEL_MAX_LENGTH = 100;
 export const LLM_PROMPT_LITERAL_MAX_LENGTH = 10000;
 export const LLM_SYSTEM_INSTRUCTION_MAX_LENGTH = 5000;
@@ -17,6 +18,16 @@ export const LLM_STATUS_MAX_LENGTH = 64;
 export const LlmProviderSchema = z.enum(LLM_SUPPORTED_PROVIDERS);
 
 export type LlmProvider = z.infer<typeof LlmProviderSchema>;
+
+/**
+ * Opt-in output mode for LLM nodes.
+ * - `text` (default when omitted): preserves legacy plain-text output behavior.
+ * - `grounded_rag_answer`: structured grounded answer with deterministic citation verification
+ *   against the persisted upstream `RAG` checkpoint (supported only on grounded RAG workflows).
+ */
+export const LlmResponseModeSchema = z.enum(LLM_RESPONSE_MODES);
+
+export type LlmResponseMode = z.infer<typeof LlmResponseModeSchema>;
 
 /**
  * Literal prompt binding strictly requiring a non-empty, non-whitespace-only string.
@@ -81,10 +92,11 @@ export const LlmNodeConfigSchema = z
       .min(LLM_MAX_TOKENS_MIN, `Max tokens must be at least ${LLM_MAX_TOKENS_MIN}`)
       .max(LLM_MAX_TOKENS_MAX, `Max tokens must not exceed ${LLM_MAX_TOKENS_MAX}`)
       .optional(),
+    responseMode: LlmResponseModeSchema.optional(),
   })
   .strict()
   .superRefine((data, ctx) => {
-    const optionalKeys = ['systemInstruction', 'maxTokens'] as const;
+    const optionalKeys = ['systemInstruction', 'maxTokens', 'responseMode'] as const;
     for (const key of optionalKeys) {
       if (key in data && data[key] === undefined) {
         ctx.addIssue({

@@ -147,7 +147,32 @@ export {
 } from './workflow/node-configs/rag-config.js';
 
 export {
+  GROUNDED_ANSWER_STATUSES,
+  GROUNDED_SOURCE_ID_PATTERN,
+  GROUNDED_ANSWER_MAX_LENGTH,
+  GROUNDED_MAX_CITATIONS,
+  GROUNDED_MAX_MODEL_RESPONSE_CHARS,
+  GROUNDED_EMPTY_RETRIEVAL_MODEL_TAG,
+  GROUNDED_INSUFFICIENT_EVIDENCE_MESSAGE,
+  GROUNDED_ANSWER_JSON_SCHEMA,
+  formatRagSourceId,
+  GroundedAnswerStatusSchema,
+  type GroundedAnswerStatus,
+  GroundedModelCitationSchema,
+  type GroundedModelCitation,
+  GroundedLlmDraftSchema,
+  type GroundedLlmDraft,
+  GroundedCitationSchema,
+  type GroundedCitation,
+  GroundedAnswerResultSchema,
+  type GroundedAnswerResult,
+  GroundedLlmNodeOutputSchema,
+  type GroundedLlmNodeOutput,
+} from './workflow/node-configs/grounded-answer.js';
+
+export {
   LLM_SUPPORTED_PROVIDERS,
+  LLM_RESPONSE_MODES,
   LLM_MODEL_MAX_LENGTH,
   LLM_PROMPT_LITERAL_MAX_LENGTH,
   LLM_SYSTEM_INSTRUCTION_MAX_LENGTH,
@@ -158,6 +183,8 @@ export {
   LLM_STATUS_MAX_LENGTH,
   LlmProviderSchema,
   type LlmProvider,
+  LlmResponseModeSchema,
+  type LlmResponseMode,
   LlmPromptLiteralBindingSchema,
   type LlmPromptLiteralBinding,
   LlmPromptBindingSchema,

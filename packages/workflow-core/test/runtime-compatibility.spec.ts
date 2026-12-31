@@ -722,6 +722,69 @@ describe('@flowforge/workflow-core - validateWorkflowRuntimeCompatibility', () =
       },
     });
     expect(validateWorkflowRuntimeCompatibility(splitLiteralAcrossRef).status).toBe('incompatible');
+
+    // Phase 3E-B.3A: opt-in grounded_rag_answer mode allowed on grounded 5-node RAG, rejected elsewhere.
+    expect(
+      validateWorkflowRuntimeCompatibility(
+        buildFiveNode({
+          llmPrompt: {
+            provider: 'gemini',
+            responseMode: 'grounded_rag_answer',
+            prompt: {
+              type: 'reference',
+              reference: { source: 'node_output', nodeId: 'tx-1', path: ['prompt'] },
+            },
+          },
+        }),
+      ).status,
+    ).toBe('compatible');
+
+    const nonRagGroundedMode: WorkflowGraph = {
+      nodes: [
+        {
+          id: 'input-1',
+          type: 'INPUT',
+          position: { x: 0, y: 0 },
+          config: { fields: [{ name: 'prompt', type: 'string', required: true }] },
+        },
+        {
+          id: 'llm-1',
+          type: 'LLM',
+          position: { x: 200, y: 0 },
+          config: {
+            provider: 'gemini',
+            responseMode: 'grounded_rag_answer',
+            prompt: {
+              type: 'reference',
+              reference: { source: 'input', field: 'prompt', path: [] },
+            },
+          },
+        },
+        {
+          id: 'output-1',
+          type: 'OUTPUT',
+          position: { x: 400, y: 0 },
+          config: {
+            payloadMapping: {
+              answer: {
+                type: 'reference',
+                reference: { source: 'node_output', nodeId: 'llm-1', path: ['text'] },
+              },
+            },
+          },
+        },
+      ],
+      edges: [
+        { id: 'e1', source: 'input-1', target: 'llm-1' },
+        { id: 'e2', source: 'llm-1', target: 'output-1' },
+      ],
+    };
+    const nonRagGroundedRes = validateWorkflowRuntimeCompatibility(nonRagGroundedMode);
+    expect(nonRagGroundedRes.status).toBe('incompatible');
+    if (nonRagGroundedRes.status === 'incompatible') {
+      expect(nonRagGroundedRes.failureKind).toBe('unsupported_runtime');
+      expect(nonRagGroundedRes.issues.some((i) => i.code === 'UNGROUNDED_RAG_WORKFLOW')).toBe(true);
+    }
   });
 
   it('rejects publish-ready INPUT -> TRANSFORM -> TRANSFORM -> OUTPUT as unsupported_runtime', () => {

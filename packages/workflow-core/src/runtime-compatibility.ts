@@ -270,16 +270,33 @@ export function validateWorkflowRuntimeCompatibility(
     }
   }
 
-  if (
-    issues.length === 0 &&
-    observedShape.length === 5 &&
-    observedShape[0] === 'INPUT' &&
-    observedShape[1] === 'RAG' &&
-    observedShape[2] === 'TRANSFORM' &&
-    observedShape[3] === 'LLM' &&
-    observedShape[4] === 'OUTPUT'
-  ) {
-    validateGroundedRagDataFlow(orderedNodes, issues);
+  if (issues.length === 0) {
+    if (
+      observedShape.length === 5 &&
+      observedShape[0] === 'INPUT' &&
+      observedShape[1] === 'RAG' &&
+      observedShape[2] === 'TRANSFORM' &&
+      observedShape[3] === 'LLM' &&
+      observedShape[4] === 'OUTPUT'
+    ) {
+      validateGroundedRagDataFlow(orderedNodes, issues);
+    } else {
+      for (const node of orderedNodes) {
+        if (node.type !== 'LLM') {
+          continue;
+        }
+        const parsedLlm = LlmNodeConfigSchema.safeParse(node.config);
+        if (parsedLlm.success && parsedLlm.data.responseMode === 'grounded_rag_answer') {
+          issues.push({
+            code: 'UNGROUNDED_RAG_WORKFLOW',
+            nodeId: node.id,
+            nodeType: node.type,
+            path: ['nodes', node.id, 'config', 'responseMode'],
+            message: `LLM node '${node.id}' enables responseMode 'grounded_rag_answer', which is only supported on grounded INPUT -> RAG -> TRANSFORM -> LLM -> OUTPUT workflows.`,
+          });
+        }
+      }
+    }
   }
 
   if (issues.length > 0) {

@@ -39,6 +39,11 @@ export interface GeminiInteractionsClientLike {
         readonly generation_config: {
           readonly max_output_tokens: number;
         };
+        readonly response_format?: {
+          readonly type: 'text';
+          readonly mime_type: 'application/json';
+          readonly schema: Record<string, unknown>;
+        };
       },
       options: {
         readonly signal: AbortSignal;
@@ -137,6 +142,15 @@ export class GeminiLlmProvider implements LlmProvider {
           generation_config: {
             max_output_tokens: request.maxOutputTokens,
           },
+          ...(request.responseFormat?.type === 'json_schema'
+            ? {
+                response_format: {
+                  type: 'text' as const,
+                  mime_type: 'application/json' as const,
+                  schema: request.responseFormat.schema as Record<string, unknown>,
+                },
+              }
+            : {}),
         },
         {
           signal: abortController.signal,

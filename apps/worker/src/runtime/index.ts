@@ -9,6 +9,7 @@ export {
   LlmProviderNotConfiguredError,
   LlmProviderRequestError,
   LlmOutcomeUnknownError,
+  GroundedAnswerValidationError,
   RagProviderNotConfiguredError,
   RagProviderRequestError,
   RagRetrievalError,
@@ -16,6 +17,7 @@ export {
   RuntimePersistenceError,
   toSanitizedExecutionFailureInput,
   type WorkflowRuntimeErrorCode,
+  type GroundedAnswerValidationReasonCode,
 } from './runtime-errors.js';
 
 export {
@@ -59,10 +61,27 @@ export {
   RAG_TRANSIENT_MAX_ATTEMPTS,
   RAG_RETRY_BASE_DELAY_MS,
   RAG_RETRY_MAX_DELAY_MS,
+  formatRagContextBlock,
+  assembleRagContextFromChunks,
   resolveRagQueryText,
   isTransientDatabaseError,
+  type RagContextSourceItem,
   type RagNodeExecutorOptions,
 } from './rag-node-executor.js';
+
+export {
+  buildSourceMapFromRagCheckpoint,
+  parsePersistedRagCheckpoint,
+  composeGroundedSystemInstruction,
+  buildEmptyRetrievalGroundedOutput,
+  createPrismaGroundedSourceVerifier,
+  verifyGroundedRagCheckpointAgainstDatabase,
+  verifyRecoveredGroundedLlmNodeOutput,
+  verifyGroundedAnswer,
+  type AuthoritativeDocumentChunkRecord,
+  type GroundedSourceVerifier,
+  type IndexedGroundedSource,
+} from './grounded-answer-verifier.js';
 
 export {
   DeterministicWorkflowRunner,

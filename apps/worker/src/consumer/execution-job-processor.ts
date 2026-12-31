@@ -46,6 +46,7 @@ const NON_RETRYABLE_RUNTIME_ERROR_CODES = new Set([
   'LLM_PROVIDER_NOT_CONFIGURED',
   'LLM_PROVIDER_FAILED',
   'LLM_OUTCOME_UNKNOWN',
+  'GROUNDED_ANSWER_INVALID',
   // DeterministicWorkflowRunner marks Execution terminal FAILED on RAG errors, so BullMQ
   // retries would only hit ALREADY_TERMINAL; fine-grained retryable metadata is preserved
   // on the persisted ExecutionFailureInput for observability and future retry policies.

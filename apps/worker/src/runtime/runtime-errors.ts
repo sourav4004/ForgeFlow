@@ -10,6 +10,7 @@ export type WorkflowRuntimeErrorCode =
   | 'LLM_PROVIDER_NOT_CONFIGURED'
   | 'LLM_PROVIDER_FAILED'
   | 'LLM_OUTCOME_UNKNOWN'
+  | 'GROUNDED_ANSWER_INVALID'
   | 'RAG_PROVIDER_NOT_CONFIGURED'
   | 'RAG_PROVIDER_FAILED'
   | 'RAG_RETRIEVAL_FAILED'
@@ -100,6 +101,40 @@ export class LlmOutcomeUnknownError extends WorkflowRuntimeError {
   }
 }
 
+export type GroundedAnswerValidationReasonCode =
+  | 'MALFORMED_JSON'
+  | 'OVERSIZED_RESPONSE'
+  | 'SCHEMA_INVALID'
+  | 'INVALID_SOURCE_ID'
+  | 'CROSS_WORKSPACE_REFERENCE'
+  | 'SOURCE_VERIFIER_UNAVAILABLE'
+  | 'SOURCE_INTEGRITY_MISMATCH'
+  | 'CONTEXT_INTEGRITY_MISMATCH'
+  | 'TRANSFORM_INTEGRITY_MISMATCH'
+  | 'OUTPUT_INTEGRITY_MISMATCH'
+  | 'MISSING_CITATIONS'
+  | 'CONTRADICTORY_STATUS'
+  | 'UNSUPPORTED_METADATA'
+  | 'INVALID_RAG_CHECKPOINT';
+
+/**
+ * Sanitized terminal error emitted when a grounded RAG model response fails local JSON,
+ * schema, size, metadata, workspace ownership, or citation membership validation.
+ * Never carries raw model text, document content, or prompt text.
+ */
+export class GroundedAnswerValidationError extends WorkflowRuntimeError {
+  public readonly reasonCode: GroundedAnswerValidationReasonCode;
+
+  constructor(
+    reasonCode: GroundedAnswerValidationReasonCode,
+    message: string,
+    options?: ErrorOptions,
+  ) {
+    super('GROUNDED_ANSWER_INVALID', message, options);
+    this.reasonCode = reasonCode;
+  }
+}
+
 export class RagProviderNotConfiguredError extends WorkflowRuntimeError {
   constructor(message: string, options?: ErrorOptions) {
     super('RAG_PROVIDER_NOT_CONFIGURED', message, options);
@@ -182,6 +217,17 @@ export function toSanitizedExecutionFailureInput(error: unknown): ExecutionFailu
       details: {
         ambiguousOutcome: true,
         ...(error.providerCode !== undefined ? { providerCode: error.providerCode } : {}),
+      },
+    };
+  }
+
+  if (error instanceof GroundedAnswerValidationError) {
+    return {
+      code: error.code,
+      message: error.message,
+      retryable: false,
+      details: {
+        reasonCode: error.reasonCode,
       },
     };
   }

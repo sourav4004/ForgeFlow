@@ -2,6 +2,11 @@ import type { LlmInvocationResult, LlmProvider as ContractLlmProvider } from '@f
 
 export type LlmProviderFailureClassification = 'confirmed_failure' | 'ambiguous_outcome';
 
+export interface LlmStructuredJsonResponseFormat {
+  readonly type: 'json_schema';
+  readonly schema: Readonly<Record<string, unknown>>;
+}
+
 export interface LlmGenerateTextRequest {
   readonly model: string;
   readonly prompt: string;
@@ -9,6 +14,7 @@ export interface LlmGenerateTextRequest {
   readonly maxOutputTokens: number;
   readonly timeoutMs: number;
   readonly signal?: AbortSignal;
+  readonly responseFormat?: LlmStructuredJsonResponseFormat;
 }
 
 export type LlmProviderResponse = LlmInvocationResult;

@@ -1,8 +1,11 @@
 import { createHash } from 'node:crypto';
 import {
+  GROUNDED_ANSWER_JSON_SCHEMA,
+  GroundedLlmNodeOutputSchema,
   LLM_DEFAULT_MAX_TOKENS,
   LlmInvocationResultSchema,
   RAG_RESOLVED_PROMPT_MAX_CHARS,
+  type GroundedLlmNodeOutput,
   type LlmNodeConfig,
   type LlmPromptBinding,
   type RagNodeConfig,
@@ -21,6 +24,7 @@ import {
   NodeExecutionRepository,
   NodeExecutionStatus,
   ResourceNotFoundError,
+  serializeCanonicalJson,
   type ExecutionDetail,
   type NodeExecutionDetail,
   type Prisma,
@@ -33,11 +37,22 @@ import {
 } from '../llm/gemini-embedding-provider.js';
 import { LlmProviderError, type LlmProvider } from '../llm/llm-provider-types.js';
 import { ExecutionLeaseHeartbeat } from './execution-lease-heartbeat.js';
+import {
+  buildEmptyRetrievalGroundedOutput,
+  composeGroundedSystemInstruction,
+  createPrismaGroundedSourceVerifier,
+  parsePersistedRagCheckpoint,
+  verifyGroundedAnswer,
+  verifyGroundedRagCheckpointAgainstDatabase,
+  verifyRecoveredGroundedLlmNodeOutput,
+  type GroundedSourceVerifier,
+} from './grounded-answer-verifier.js';
 import { planLinearWorkflow } from './linear-graph-planner.js';
 import { NodeExecutorRegistry } from './node-executors.js';
 import { RagNodeExecutor } from './rag-node-executor.js';
 import {
   ExecutionLeaseLostError,
+  GroundedAnswerValidationError,
   InvalidNodeInputError,
   InvalidPublishedWorkflowError,
   LlmOutcomeUnknownError,
@@ -51,6 +66,7 @@ import {
 import {
   type ExecuteWorkflowResult,
   type LinearWorkflowExecutionPlan,
+  type LinearWorkflowNodePlan,
   type ResolvedNodeInputs,
   type RunExecutionOptions,
   type RuntimeLogger,
@@ -69,6 +85,7 @@ export interface DeterministicWorkflowRunnerDependencies {
   readonly retrievalRepo?: Pick<DocumentRetrievalRepository, 'searchSimilarChunks'>;
   readonly embeddingProvider?: EmbeddingProvider | null;
   readonly embeddingRequestTimeoutMs?: number;
+  readonly groundedSourceVerifier?: GroundedSourceVerifier | null;
   readonly executorRegistry?: NodeExecutorRegistry;
   readonly logger?: RuntimeLogger;
 }
@@ -98,6 +115,7 @@ export class DeterministicWorkflowRunner {
   private readonly llmProvider: LlmProvider | null;
   private readonly llmRequestTimeoutMs: number;
   private readonly ragExecutor: RagNodeExecutor;
+  private readonly groundedSourceVerifier: GroundedSourceVerifier | null;
   private readonly executorRegistry: NodeExecutorRegistry;
   private readonly logger: RuntimeLogger;
 
@@ -114,6 +132,10 @@ export class DeterministicWorkflowRunner {
       embeddingProvider: deps.embeddingProvider ?? null,
       embeddingRequestTimeoutMs: deps.embeddingRequestTimeoutMs ?? DEFAULT_EMBEDDING_TIMEOUT_MS,
     });
+    this.groundedSourceVerifier =
+      deps.groundedSourceVerifier !== undefined
+        ? deps.groundedSourceVerifier
+        : createPrismaGroundedSourceVerifier(deps.prisma);
     this.executorRegistry = deps.executorRegistry ?? new NodeExecutorRegistry();
     this.logger = deps.logger ?? NOOP_LOGGER;
   }
@@ -330,6 +352,8 @@ export class DeterministicWorkflowRunner {
 
       const completedOutputs = new Map<string, Prisma.JsonValue | null>();
       const checkpoints: NodeExecutionDetail[] = [];
+      const isGroundedAnswerWorkflow =
+        plan.ragNode !== undefined && plan.llmNode?.config.responseMode === 'grounded_rag_answer';
 
       for (const nodePlan of plan.orderedNodes) {
         heartbeat?.assertLeaseHeld();
@@ -338,6 +362,31 @@ export class DeterministicWorkflowRunner {
 
         const existingNode = existingCheckpoints.get(nodePlan.id);
         if (existingNode?.status === NodeExecutionStatus.COMPLETED) {
+          if (isGroundedAnswerWorkflow) {
+            const skipUpstreamCheckForUncertainLlm =
+              (nodePlan.type === 'INPUT' ||
+                nodePlan.type === 'RAG' ||
+                nodePlan.type === 'TRANSFORM') &&
+              plan.llmNode !== undefined &&
+              existingCheckpoints.get(plan.llmNode.id)?.status !== NodeExecutionStatus.COMPLETED &&
+              (await this.hasUncertainLlmInvocation(startedExecution.id, plan.llmNode.id));
+            if (!skipUpstreamCheckForUncertainLlm) {
+              await this.verifyRecoveredCompletedNodeCheckpoint({
+                runtime,
+                activeLeaseToken,
+                workspaceId: startedExecution.workspaceId,
+                workflowId: startedExecution.workflowId,
+                workflowVersionId: startedExecution.workflowVersionId,
+                executionId: startedExecution.id,
+                executionInput: startedExecution.input,
+                plan,
+                nodePlan,
+                recoveredOutput: existingNode.output,
+                completedOutputs,
+                ...(heartbeat ? { signal: heartbeat.signal } : {}),
+              });
+            }
+          }
           completedOutputs.set(nodePlan.id, existingNode.output);
           checkpoints.push(existingNode);
           activeNodeId = null;
@@ -410,6 +459,10 @@ export class DeterministicWorkflowRunner {
           const llmOutcome = await this.executeLlmNode({
             runtime,
             executionId: startedExecution.id,
+            workspaceId: startedExecution.workspaceId,
+            workflowId: startedExecution.workflowId,
+            workflowVersionId: startedExecution.workflowVersionId,
+            executionInput: startedExecution.input,
             activeLeaseToken,
             nodeId: nodePlan.id,
             nodeExecutionId: activeNodeExecutionId,
@@ -421,6 +474,7 @@ export class DeterministicWorkflowRunner {
             },
             heartbeat,
             isGroundedRagWorkflow: plan.ragNode !== undefined,
+            plan,
           });
           computedOutput = llmOutcome.output;
           recordedEvents.push(...llmOutcome.events);
@@ -538,6 +592,10 @@ export class DeterministicWorkflowRunner {
   private async executeLlmNode(params: {
     readonly runtime: { readonly workerId: string };
     readonly executionId: string;
+    readonly workspaceId: string;
+    readonly workflowId: string;
+    readonly workflowVersionId: string;
+    readonly executionInput: Prisma.JsonValue | null;
     readonly activeLeaseToken: string;
     readonly nodeId: string;
     readonly nodeExecutionId: string;
@@ -546,6 +604,7 @@ export class DeterministicWorkflowRunner {
     readonly resolvedInputs: ResolvedNodeInputs;
     readonly heartbeat: ExecutionLeaseHeartbeat | null;
     readonly isGroundedRagWorkflow: boolean;
+    readonly plan: LinearWorkflowExecutionPlan;
   }): Promise<{
     readonly output: Prisma.JsonValue;
     readonly events: readonly Awaited<
@@ -553,47 +612,17 @@ export class DeterministicWorkflowRunner {
     >['event'][];
   }> {
     const events: Awaited<ReturnType<LlmInvocationRepository['beginInvocation']>>['event'][] = [];
+    const isGroundedMode =
+      params.isGroundedRagWorkflow && params.config.responseMode === 'grounded_rag_answer';
+    const ragNodeId = params.plan.ragNode?.id;
+
     const existingInvocation = await this.llmInvocationRepo.getInvocationForNode(
       params.executionId,
       params.nodeId,
     );
 
     if (existingInvocation !== null) {
-      if (
-        existingInvocation.status === LlmInvocationStatus.RESPONSE_STORED &&
-        existingInvocation.response !== null
-      ) {
-        const parsedStored = LlmInvocationResultSchema.safeParse(existingInvocation.response);
-        if (!parsedStored.success) {
-          throw new LlmOutcomeUnknownError(
-            'Stored LLM invocation response failed schema validation; automatic replay is disabled.',
-          );
-        }
-        const completed = await this.llmInvocationRepo.completeInvocation(params.runtime, {
-          executionId: params.executionId,
-          expectedExecutionLeaseToken: params.activeLeaseToken,
-          nodeId: params.nodeId,
-        });
-        events.push(completed.event);
-        return {
-          output: cloneAndBoundJsonValue(parsedStored.data, `node '${params.nodeId}' output`),
-          events,
-        };
-      }
-
-      if (
-        existingInvocation.status === LlmInvocationStatus.COMPLETED &&
-        existingInvocation.response !== null
-      ) {
-        return {
-          output: cloneAndBoundJsonValue(
-            existingInvocation.response,
-            `node '${params.nodeId}' output`,
-          ),
-          events,
-        };
-      }
-
+      // Preserve uncertain/failed invocation handling BEFORE any checkpoint verification.
       if (existingInvocation.status === LlmInvocationStatus.REQUEST_STARTED) {
         const unknownErr = new LlmOutcomeUnknownError(
           'Previous worker lost its lease or crashed after LLM invocation started. Provider completion cannot be determined, so the request was NOT automatically repeated. Start a new execution for an intentional model call.',
@@ -613,9 +642,149 @@ export class DeterministicWorkflowRunner {
         );
       }
 
+      if (existingInvocation.status === LlmInvocationStatus.FAILED) {
+        throw new LlmProviderRequestError(
+          'LLM invocation already failed for this execution and will not be automatically retried.',
+        );
+      }
+
+      if (
+        existingInvocation.status === LlmInvocationStatus.RESPONSE_STORED &&
+        existingInvocation.response !== null
+      ) {
+        const parsedStored = LlmInvocationResultSchema.safeParse(existingInvocation.response);
+        if (!parsedStored.success) {
+          throw new LlmOutcomeUnknownError(
+            'Stored LLM invocation response failed schema validation; automatic replay is disabled.',
+          );
+        }
+        let recoveredOutput: Prisma.JsonValue = parsedStored.data;
+        if (isGroundedMode && ragNodeId !== undefined) {
+          const ragCheckpoint = parsePersistedRagCheckpoint(
+            params.resolvedInputs.completedOutputs.get(ragNodeId),
+          );
+          await verifyGroundedRagCheckpointAgainstDatabase({
+            workspaceId: params.workspaceId,
+            ragCheckpoint,
+            verifier: this.groundedSourceVerifier,
+          });
+          await this.verifyRecoveredTransformConsistency({
+            workspaceId: params.workspaceId,
+            workflowId: params.workflowId,
+            workflowVersionId: params.workflowVersionId,
+            executionId: params.executionId,
+            executionInput: params.executionInput,
+            plan: params.plan,
+            completedOutputs: params.resolvedInputs.completedOutputs,
+            ...(params.heartbeat ? { signal: params.heartbeat.signal } : {}),
+          });
+          const verified = verifyGroundedAnswer(parsedStored.data.text, ragCheckpoint);
+          recoveredOutput = GroundedLlmNodeOutputSchema.parse({
+            ...parsedStored.data,
+            text: verified.answer,
+            grounded: verified,
+          });
+        }
+        const completed = await this.llmInvocationRepo.completeInvocation(params.runtime, {
+          executionId: params.executionId,
+          expectedExecutionLeaseToken: params.activeLeaseToken,
+          nodeId: params.nodeId,
+        });
+        events.push(completed.event);
+        return {
+          output: cloneAndBoundJsonValue(recoveredOutput, `node '${params.nodeId}' output`),
+          events,
+        };
+      }
+
+      if (
+        existingInvocation.status === LlmInvocationStatus.COMPLETED &&
+        existingInvocation.response !== null
+      ) {
+        if (isGroundedMode && ragNodeId !== undefined) {
+          const parsedStored = LlmInvocationResultSchema.safeParse(existingInvocation.response);
+          if (!parsedStored.success) {
+            throw new GroundedAnswerValidationError(
+              'SCHEMA_INVALID',
+              'Stored grounded LLM invocation response failed schema validation.',
+            );
+          }
+          const ragCheckpoint = parsePersistedRagCheckpoint(
+            params.resolvedInputs.completedOutputs.get(ragNodeId),
+          );
+          await verifyGroundedRagCheckpointAgainstDatabase({
+            workspaceId: params.workspaceId,
+            ragCheckpoint,
+            verifier: this.groundedSourceVerifier,
+          });
+          await this.verifyRecoveredTransformConsistency({
+            workspaceId: params.workspaceId,
+            workflowId: params.workflowId,
+            workflowVersionId: params.workflowVersionId,
+            executionId: params.executionId,
+            executionInput: params.executionInput,
+            plan: params.plan,
+            completedOutputs: params.resolvedInputs.completedOutputs,
+            ...(params.heartbeat ? { signal: params.heartbeat.signal } : {}),
+          });
+          const verified = verifyGroundedAnswer(parsedStored.data.text, ragCheckpoint);
+          const groundedOutput = GroundedLlmNodeOutputSchema.parse({
+            ...parsedStored.data,
+            text: verified.answer,
+            grounded: verified,
+          });
+          return {
+            output: cloneAndBoundJsonValue(groundedOutput, `node '${params.nodeId}' output`),
+            events,
+          };
+        }
+        return {
+          output: cloneAndBoundJsonValue(
+            existingInvocation.response,
+            `node '${params.nodeId}' output`,
+          ),
+          events,
+        };
+      }
+
       throw new LlmProviderRequestError(
-        'LLM invocation already failed for this execution and will not be automatically retried.',
+        'LLM invocation already exists in a non-recoverable state and will not be automatically retried.',
       );
+    }
+
+    // For fresh grounded invocations: validate ALL included RAG chunks, authoritative content,
+    // metadata, assembled context, and TRANSFORM prompt strictly BEFORE beginInvocation() or generateText().
+    const ragCheckpoint =
+      isGroundedMode && ragNodeId !== undefined
+        ? parsePersistedRagCheckpoint(params.resolvedInputs.completedOutputs.get(ragNodeId))
+        : null;
+
+    if (isGroundedMode && ragCheckpoint !== null) {
+      await verifyGroundedRagCheckpointAgainstDatabase({
+        workspaceId: params.workspaceId,
+        ragCheckpoint,
+        verifier: this.groundedSourceVerifier,
+      });
+      await this.verifyRecoveredTransformConsistency({
+        workspaceId: params.workspaceId,
+        workflowId: params.workflowId,
+        workflowVersionId: params.workflowVersionId,
+        executionId: params.executionId,
+        executionInput: params.executionInput,
+        plan: params.plan,
+        completedOutputs: params.resolvedInputs.completedOutputs,
+        ...(params.heartbeat ? { signal: params.heartbeat.signal } : {}),
+      });
+
+      // Empty retrieval deterministically short-circuits to INSUFFICIENT_EVIDENCE with
+      // zero LLM invocation rows and zero external provider calls.
+      if (ragCheckpoint.isEmpty) {
+        const emptyOutput = buildEmptyRetrievalGroundedOutput(params.config.provider);
+        return {
+          output: cloneAndBoundJsonValue(emptyOutput, `node '${params.nodeId}' output`),
+          events,
+        };
+      }
     }
 
     if (!this.llmProvider || this.llmProvider.provider !== params.config.provider) {
@@ -630,11 +799,18 @@ export class DeterministicWorkflowRunner {
         `Resolved grounded RAG prompt length (${promptText.length}) exceeds maximum of ${RAG_RESOLVED_PROMPT_MAX_CHARS} characters.`,
       );
     }
+    const effectiveSystemInstruction =
+      isGroundedMode && ragCheckpoint !== null
+        ? composeGroundedSystemInstruction(
+            ragCheckpoint.chunks.length,
+            params.config.systemInstruction,
+          )
+        : params.config.systemInstruction;
     const maxOutputTokens = params.config.maxTokens ?? LLM_DEFAULT_MAX_TOKENS;
     const requestFingerprint = computeLlmRequestFingerprint({
       provider: params.config.provider,
       model: this.llmProvider.model,
-      systemInstruction: params.config.systemInstruction,
+      systemInstruction: effectiveSystemInstruction,
       prompt: promptText,
       maxOutputTokens,
     });
@@ -656,12 +832,20 @@ export class DeterministicWorkflowRunner {
       providerResponse = await this.llmProvider.generateText({
         model: this.llmProvider.model,
         prompt: promptText,
-        ...(params.config.systemInstruction !== undefined
-          ? { systemInstruction: params.config.systemInstruction }
+        ...(effectiveSystemInstruction !== undefined
+          ? { systemInstruction: effectiveSystemInstruction }
           : {}),
         maxOutputTokens,
         timeoutMs: this.llmRequestTimeoutMs,
         ...(params.heartbeat ? { signal: params.heartbeat.signal } : {}),
+        ...(isGroundedMode
+          ? {
+              responseFormat: {
+                type: 'json_schema' as const,
+                schema: GROUNDED_ANSWER_JSON_SCHEMA,
+              },
+            }
+          : {}),
       });
     } catch (providerError) {
       if (params.heartbeat?.isLeaseLost() || isLeaseConflictOrLost(providerError)) {
@@ -733,6 +917,31 @@ export class DeterministicWorkflowRunner {
       throw invalidErr;
     }
 
+    let finalNodeOutput: Prisma.JsonValue = parsedResponse.data;
+    if (isGroundedMode && ragCheckpoint !== null) {
+      let groundedOutput: GroundedLlmNodeOutput;
+      try {
+        // Post-response citation membership verification + authoritative metadata resolution.
+        const verified = verifyGroundedAnswer(parsedResponse.data.text, ragCheckpoint);
+        groundedOutput = GroundedLlmNodeOutputSchema.parse({
+          ...parsedResponse.data,
+          text: verified.answer,
+          grounded: verified,
+        });
+      } catch (validationError) {
+        if (validationError instanceof GroundedAnswerValidationError) {
+          await this.llmInvocationRepo.markInvocationFailed(params.runtime, {
+            executionId: params.executionId,
+            expectedExecutionLeaseToken: params.activeLeaseToken,
+            nodeId: params.nodeId,
+            error: toSanitizedExecutionFailureInput(validationError),
+          });
+        }
+        throw validationError;
+      }
+      finalNodeOutput = groundedOutput;
+    }
+
     const stored = await this.llmInvocationRepo.recordInvocationResponse(params.runtime, {
       executionId: params.executionId,
       expectedExecutionLeaseToken: params.activeLeaseToken,
@@ -750,9 +959,307 @@ export class DeterministicWorkflowRunner {
     events.push(completed.event);
 
     return {
-      output: cloneAndBoundJsonValue(parsedResponse.data, `node '${params.nodeId}' output`),
+      output: cloneAndBoundJsonValue(finalNodeOutput, `node '${params.nodeId}' output`),
       events,
     };
+  }
+
+  private async hasUncertainLlmInvocation(executionId: string, nodeId: string): Promise<boolean> {
+    if (typeof this.llmInvocationRepo?.getInvocationForNode !== 'function') {
+      return false;
+    }
+    const existing = await this.llmInvocationRepo.getInvocationForNode(executionId, nodeId);
+    return (
+      existing?.status === LlmInvocationStatus.REQUEST_STARTED ||
+      existing?.status === LlmInvocationStatus.OUTCOME_UNKNOWN
+    );
+  }
+
+  private async verifyRecoveredTransformConsistency(params: {
+    readonly workspaceId: string;
+    readonly workflowId: string;
+    readonly workflowVersionId: string;
+    readonly executionId: string;
+    readonly executionInput: Prisma.JsonValue | null;
+    readonly plan: LinearWorkflowExecutionPlan;
+    readonly completedOutputs: ReadonlyMap<string, Prisma.JsonValue | null>;
+    readonly signal?: AbortSignal;
+  }): Promise<void> {
+    const transformNode = params.plan.transformNode;
+    if (!transformNode) {
+      return;
+    }
+
+    const persistedTransformOutput = params.completedOutputs.get(transformNode.id);
+    if (persistedTransformOutput === undefined) {
+      throw new GroundedAnswerValidationError(
+        'TRANSFORM_INTEGRITY_MISMATCH',
+        'Recovered TRANSFORM output is missing for grounded workflow verification.',
+      );
+    }
+
+    const txExecutor = this.executorRegistry.getExecutor('TRANSFORM');
+    const expectedTransformOutput = await txExecutor.execute(
+      {
+        executionId: params.executionId,
+        workspaceId: params.workspaceId,
+        workflowId: params.workflowId,
+        workflowVersionId: params.workflowVersionId,
+        workerId: this.workerId,
+        nodeId: transformNode.id,
+        executionInput: params.executionInput,
+        ...(params.signal ? { signal: params.signal } : {}),
+      },
+      transformNode.config,
+      {
+        inputNodeId: params.plan.inputNode.id,
+        completedOutputs: params.completedOutputs,
+      },
+    );
+
+    if (
+      serializeCanonicalJson(persistedTransformOutput) !==
+      serializeCanonicalJson(expectedTransformOutput)
+    ) {
+      throw new GroundedAnswerValidationError(
+        'TRANSFORM_INTEGRITY_MISMATCH',
+        'Recovered TRANSFORM prompt does not match authoritative workflow inputs and verified RAG context.',
+      );
+    }
+  }
+
+  private async verifyRecoveredCompletedNodeCheckpoint(params: {
+    readonly runtime: { readonly workerId: string };
+    readonly activeLeaseToken: string;
+    readonly workspaceId: string;
+    readonly workflowId: string;
+    readonly workflowVersionId: string;
+    readonly executionId: string;
+    readonly executionInput: Prisma.JsonValue | null;
+    readonly plan: LinearWorkflowExecutionPlan;
+    readonly nodePlan: LinearWorkflowNodePlan;
+    readonly recoveredOutput: Prisma.JsonValue | null;
+    readonly completedOutputs: ReadonlyMap<string, Prisma.JsonValue | null>;
+    readonly signal?: AbortSignal;
+  }): Promise<void> {
+    if (params.nodePlan.type === 'INPUT') {
+      const inputExecutor = this.executorRegistry.getExecutor('INPUT');
+      const expectedInput = await inputExecutor.execute(
+        {
+          executionId: params.executionId,
+          workspaceId: params.workspaceId,
+          workflowId: params.workflowId,
+          workflowVersionId: params.workflowVersionId,
+          workerId: this.workerId,
+          nodeId: params.nodePlan.id,
+          executionInput: params.executionInput,
+          ...(params.signal ? { signal: params.signal } : {}),
+        },
+        params.nodePlan.config,
+        {
+          inputNodeId: params.plan.inputNode.id,
+          completedOutputs: params.completedOutputs,
+        },
+      );
+      if (
+        serializeCanonicalJson(params.recoveredOutput) !== serializeCanonicalJson(expectedInput)
+      ) {
+        throw new GroundedAnswerValidationError(
+          'SCHEMA_INVALID',
+          'Recovered INPUT checkpoint does not match authoritative execution input.',
+        );
+      }
+      return;
+    }
+
+    if (params.nodePlan.type === 'RAG') {
+      const ragCheckpoint = parsePersistedRagCheckpoint(params.recoveredOutput);
+      await verifyGroundedRagCheckpointAgainstDatabase({
+        workspaceId: params.workspaceId,
+        ragCheckpoint,
+        verifier: this.groundedSourceVerifier,
+      });
+      return;
+    }
+
+    if (params.nodePlan.type === 'TRANSFORM') {
+      const tempOutputs = new Map(params.completedOutputs);
+      tempOutputs.set(params.nodePlan.id, params.recoveredOutput);
+      await this.verifyRecoveredTransformConsistency({
+        workspaceId: params.workspaceId,
+        workflowId: params.workflowId,
+        workflowVersionId: params.workflowVersionId,
+        executionId: params.executionId,
+        executionInput: params.executionInput,
+        plan: params.plan,
+        completedOutputs: tempOutputs,
+        ...(params.signal ? { signal: params.signal } : {}),
+      });
+      return;
+    }
+
+    if (params.nodePlan.type === 'LLM' && params.plan.ragNode !== undefined) {
+      const ragCheckpoint = parsePersistedRagCheckpoint(
+        params.completedOutputs.get(params.plan.ragNode.id),
+      );
+      const verifiedLlmOutput = verifyRecoveredGroundedLlmNodeOutput(
+        params.recoveredOutput,
+        ragCheckpoint,
+      );
+      const llmConfig = params.nodePlan.config as LlmNodeConfig;
+
+      if (typeof this.llmInvocationRepo?.getInvocationForNode !== 'function') {
+        throw new GroundedAnswerValidationError(
+          'SOURCE_INTEGRITY_MISMATCH',
+          'Durable LLM invocation repository is unavailable for grounded recovery verification.',
+        );
+      }
+
+      const existingInvocation = await this.llmInvocationRepo.getInvocationForNode(
+        params.executionId,
+        params.nodePlan.id,
+      );
+
+      if (existingInvocation !== null) {
+        if (existingInvocation.status === LlmInvocationStatus.REQUEST_STARTED) {
+          const unknownErr = new LlmOutcomeUnknownError(
+            'Recovered grounded LLM checkpoint conflicts with an in-flight REQUEST_STARTED invocation; provider completion cannot be determined and the request was NOT automatically repeated.',
+          );
+          if (typeof this.llmInvocationRepo.markInvocationOutcomeUnknown === 'function') {
+            await this.llmInvocationRepo.markInvocationOutcomeUnknown(params.runtime, {
+              executionId: params.executionId,
+              expectedExecutionLeaseToken: params.activeLeaseToken,
+              nodeId: params.nodePlan.id,
+              error: toSanitizedExecutionFailureInput(unknownErr),
+            });
+          }
+          throw unknownErr;
+        }
+        if (existingInvocation.status === LlmInvocationStatus.OUTCOME_UNKNOWN) {
+          throw new LlmOutcomeUnknownError(
+            'LLM provider outcome for this execution is unknown; automatic replay is disabled to prevent duplicate charges.',
+          );
+        }
+      }
+
+      if (ragCheckpoint.isEmpty) {
+        if (existingInvocation !== null) {
+          throw new GroundedAnswerValidationError(
+            'SOURCE_INTEGRITY_MISMATCH',
+            'Empty-retrieval grounded LLM checkpoint must not have a durable invocation record.',
+          );
+        }
+        const expectedEmptyOutput = buildEmptyRetrievalGroundedOutput(llmConfig.provider);
+        if (
+          serializeCanonicalJson(verifiedLlmOutput) !== serializeCanonicalJson(expectedEmptyOutput)
+        ) {
+          throw new GroundedAnswerValidationError(
+            'SOURCE_INTEGRITY_MISMATCH',
+            'Recovered empty-retrieval grounded LLM checkpoint does not match deterministic output.',
+          );
+        }
+        return;
+      }
+
+      if (existingInvocation === null) {
+        throw new GroundedAnswerValidationError(
+          'SOURCE_INTEGRITY_MISMATCH',
+          'Completed grounded LLM checkpoint is missing its durable invocation record.',
+        );
+      }
+
+      switch (existingInvocation.status) {
+        case LlmInvocationStatus.COMPLETED:
+          break;
+        case LlmInvocationStatus.FAILED:
+          throw new GroundedAnswerValidationError(
+            'SOURCE_INTEGRITY_MISMATCH',
+            'Completed grounded LLM checkpoint conflicts with a FAILED durable invocation record.',
+          );
+        case LlmInvocationStatus.RESPONSE_STORED:
+          throw new GroundedAnswerValidationError(
+            'SOURCE_INTEGRITY_MISMATCH',
+            'Completed grounded LLM checkpoint conflicts with an incomplete RESPONSE_STORED invocation state.',
+          );
+        default:
+          throw new GroundedAnswerValidationError(
+            'SOURCE_INTEGRITY_MISMATCH',
+            'Completed grounded LLM checkpoint has an invalid durable invocation lifecycle state.',
+          );
+      }
+
+      if (existingInvocation.response === null) {
+        throw new GroundedAnswerValidationError(
+          'SCHEMA_INVALID',
+          'Completed durable LLM invocation is missing its stored response.',
+        );
+      }
+
+      const parsedStored = LlmInvocationResultSchema.safeParse(existingInvocation.response);
+      if (!parsedStored.success) {
+        throw new GroundedAnswerValidationError(
+          'SCHEMA_INVALID',
+          'Stored grounded LLM invocation response failed schema validation.',
+        );
+      }
+
+      if (
+        parsedStored.data.provider !== llmConfig.provider ||
+        existingInvocation.provider !== parsedStored.data.provider ||
+        existingInvocation.model !== parsedStored.data.model ||
+        existingInvocation.providerResponseId !== (parsedStored.data.interactionId ?? null)
+      ) {
+        throw new GroundedAnswerValidationError(
+          'SOURCE_INTEGRITY_MISMATCH',
+          'Completed durable LLM invocation metadata does not match stored response or workflow configuration.',
+        );
+      }
+
+      const verifiedFromInvocation = verifyGroundedAnswer(parsedStored.data.text, ragCheckpoint);
+      const expectedNodeOutput = GroundedLlmNodeOutputSchema.parse({
+        ...parsedStored.data,
+        text: verifiedFromInvocation.answer,
+        grounded: verifiedFromInvocation,
+      });
+      if (
+        serializeCanonicalJson(verifiedLlmOutput) !== serializeCanonicalJson(expectedNodeOutput)
+      ) {
+        throw new GroundedAnswerValidationError(
+          'SOURCE_INTEGRITY_MISMATCH',
+          'Recovered grounded LLM checkpoint does not match authoritative durable invocation output.',
+        );
+      }
+      return;
+    }
+
+    if (params.nodePlan.type === 'OUTPUT') {
+      const outputExecutor = this.executorRegistry.getExecutor('OUTPUT');
+      const expectedOutput = await outputExecutor.execute(
+        {
+          executionId: params.executionId,
+          workspaceId: params.workspaceId,
+          workflowId: params.workflowId,
+          workflowVersionId: params.workflowVersionId,
+          workerId: this.workerId,
+          nodeId: params.nodePlan.id,
+          executionInput: params.executionInput,
+          ...(params.signal ? { signal: params.signal } : {}),
+        },
+        params.nodePlan.config,
+        {
+          inputNodeId: params.plan.inputNode.id,
+          completedOutputs: params.completedOutputs,
+        },
+      );
+      if (
+        serializeCanonicalJson(params.recoveredOutput) !== serializeCanonicalJson(expectedOutput)
+      ) {
+        throw new GroundedAnswerValidationError(
+          'OUTPUT_INTEGRITY_MISMATCH',
+          'Recovered OUTPUT checkpoint does not match authoritative upstream outputs.',
+        );
+      }
+    }
   }
 
   private async loadExistingNodeCheckpoints(
