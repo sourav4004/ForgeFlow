@@ -1,11 +1,14 @@
-# FlowForge AI — Engineering Progress Log
+# ForgeFlow engineering log
 
-**Document Version**: 1.10.0\
-**Current Milestone**: Phase 2C-C2 Complete / Milestone 2C-C3 (Upcoming)\
-**Status**: ACTIVE LOG\
-**Last Updated**: 2026-12-01
+## Phase 3E checkpoint · 2026-12-31
 
----
+A separate opt-in script now exercises the upload, ingestion, retrieval and grounded-answer path. The fake-provider run used real HTTP endpoints, direct worker processing and an isolated PostgreSQL instance. It verified the expected fact, source metadata, abstention, cross-workspace isolation, persisted responses and cleanup. A failed SDK dispatch blocks additional calls in the same check.
+
+The local regression run passed 1,142 tests, including ten new safety cases. All six builds and package test typechecks passed. The existing 141 distinct real-service integration cases apply to the unchanged runtime and integration tests. The worker suite previously passed twice. [Verification details](docs/handover/TESTING_AND_SECURITY.md) distinguish local testing from real model behavior.
+
+Real Gemini structured generation remains pending approval. Remote CI requires a pushed revision. The [agent proposal](docs/handover/AGENTIC_AI_ROADMAP.md) is planning only.
+
+Earlier entries are historical snapshots. Their status labels, test counts, plans and original product name describe the time of each entry.
 
 ## 1. Purpose and Reporting Conventions
 
@@ -25,7 +28,7 @@ To maintain technical integrity and prevent false assumptions, verification evid
 
 1. **`[AGENT-LOCAL]`**: Automated tests, linting, typechecks, or builds executed locally by the AI agent within the active development shell.
 2. **`[DEV-LOCAL]`**: Independent commands, builds, or scripts manually executed by the human developer on their host machine.
-3. **`[REMOTE-CI]`**: Automated workflows executed on remote GitHub Actions runners triggered by git events. _(Note: Pending first repository push)._
+3. **`[REMOTE-CI]`**: Automated workflows executed on remote GitHub Actions runners triggered by git events.
 4. **`[MANUAL-BROWSER]`**: Visual UI checks, interactive network inspection, or manual walkthrough in a local browser runtime.
 
 ---
@@ -296,7 +299,7 @@ To maintain technical integrity and prevent false assumptions, verification evid
 
 ---
 
-## 3. Current Milestone
+## 3. Implementation history
 
 ### Milestone 2A-A — Basic Workflow Graph Contracts and Zod Runtime Schemas
 
@@ -1440,7 +1443,7 @@ To maintain technical integrity and prevent false assumptions, verification evid
   - `README.md`, `ARCHITECTURE.md`, `DEVELOPMENT_PLAN.md`, `DEVELOPMENT_LOG.md`, `CHANGELOG.md`
 - **Verification**: `[AGENT-LOCAL]`
   - Offline workspace quality gates (`format:check`, `lint:root`, `lint`, `typecheck`, `@flowforge/web typecheck:test`, `turbo run build --force`, and `turbo run test --force --concurrency=1`) verified across all packages (`43` files / `1013` offline tests including `4` files / `13` Vitest + React Testing Library tests in `@flowforge/web`).
-  - Live interactive Chrome E2E verification against running `@flowforge/api` (`http://localhost:4000/api/v1`) and `@flowforge/web` (`http://localhost:3000`, Next.js server ready in `1450ms`) was attempted via `chrome_devtools` MCP and blocked (`DevToolsActivePort` file absent at `C:\Users\100ra\AppData\Local\Google\Chrome\User Data\DevToolsActivePort`); skipped per developer instruction after stopping temporary local servers.
+  - A browser check was blocked by the local debugging configuration. No browser pass was recorded for that attempt.
 - **Known Limitations**:
   - Interactive visual editor authoring covers `INPUT`, declarative `TRANSFORM` (`json_pick`, `json_set`, `template_string`, `math_op`), and `OUTPUT` nodes (other node kinds are preserved read-only on canvas).
   - Execution requests submit mandatory `Idempotency-Key` headers, handle `HTTP 202`, and honestly render `PENDING` awaiting-outbox-dispatch notices without simulated execution progress until async BullMQ/Redis outbox dispatch is added.
@@ -1449,7 +1452,7 @@ To maintain technical integrity and prevent false assumptions, verification evid
 ### Milestone 3D-A — Reliable Asynchronous Execution Engine (Outbox Relay, BullMQ/Redis, Lease Recovery & UI Polling)
 
 - **Date**: 2026-12-19
-- **Status**: `COMPLETED` (Live API + Worker Cross-Process E2E Verified; Interactive Chrome UI Skipped — `DevToolsActivePort` Absent)
+- **Status**: `COMPLETED` (Live API + Worker Cross-Process E2E Verified; Interactive Chrome UI Skipped)
 - **Scope**: Implement the asynchronous execution pipeline connecting PostgreSQL transactional outbox rows (`OutboxEvent`), Redis `7.4` / BullMQ, `apps/worker` (`ExecutionOutboxRelay`, `ExecutionQueueWorker`, `FlowForgeWorkerService`, checkpoint-aware lease recovery), `apps/api` (`GET .../executions/:executionId/nodes`), and `apps/web` bounded execution polling + `Node Checkpoints` view without altering `POST .../executions`'s outbox-only atomicity.
 - **Files Created**:
   - `apps/worker/.env.example`
@@ -1482,7 +1485,7 @@ To maintain technical integrity and prevent false assumptions, verification evid
 ### Milestone 3D-A Reliability Hardening — Execution Lease Fencing, Heartbeat Renewal & Polling Coordination
 
 - **Date**: 2026-12-19
-- **Status**: `COMPLETED` (All Offline, Double Live PostgreSQL/Redis & Cross-Process E2E Suites Passed; Interactive Chrome UI Skipped — `DevToolsActivePort` Absent)
+- **Status**: `COMPLETED` (All Offline, Double Live PostgreSQL/Redis & Cross-Process E2E Suites Passed; Interactive Chrome UI Skipped)
 - **Scope**: Remediate the stale-worker execution lease-fencing gap and related reliability findings from the Phase 3D-A Final Reliability and Security Audit without redesigning the queue architecture or starting Phase 3D-B.
 - **Files Created**:
   - `apps/worker/src/runtime/execution-lease-heartbeat.ts` (`ExecutionLeaseHeartbeat`, `resolveExecutionHeartbeatIntervalMs`, `MIN_EXECUTION_HEARTBEAT_INTERVAL_MS`, `DEFAULT_MAX_HEARTBEAT_TRANSIENT_FAILURES`)
@@ -1592,7 +1595,7 @@ To maintain technical integrity and prevent false assumptions, verification evid
     - Fix C (DB error sanitization): Added allowlisted cause-free `DocumentDatabaseError`, `DocumentRecoveryDeferredError`, `sanitizeWorkerQueueError`, and `safelyMarkDocumentFailed`, wrapping `claimDocumentForIngestion`, `markDocumentFailed`, `releaseDocumentLeaseForRetry`, `finalizeDocumentReadyWithChunks`, malformed `schemaVersion` messages, and the BullMQ worker callback boundary.
     - Fix D (frontend test contention): Configured `maxWorkers: 2` in `apps/web/vitest.config.ts` (without increasing global timeouts, skipping tests, or disabling Turbo parallelism).
     - Fix E (Redis test cleanup): Obliterated and closed `flowforge-doc-unused-${runSuffix}` in `async-outbox-bullmq.spec.ts` `finally` block after `recoveryService.stop()`.
-  - Complete Linux CI-equivalent pipeline verified inside an isolated disposable `--internal` Docker stack (`flowforge-3ea1c-iso-net`, no published ports, `node:26-bookworm-slim` v26.15.1 + `pnpm@12.16.1` + `OpenSSL 3.0.22`, `16` CPUs, `7,970,460 kB` RAM, Linux container FS without Windows/OneDrive bind mount, `pgvector/pgvector:1.0.0-pg17-trixie`, `redis:7.4-alpine`, removed cleanly afterward):
+  - The Linux verification pipeline ran in disposable containers on an internal network with no published ports. The runner used Node 26 and pnpm 12.16.1 with PostgreSQL 17, pgvector 1.0.0 and Redis 7.4.
     - `format:check`, `lint:root` (clean repo without temporary E2E script), `lint` (`6/6`), `db:validate`, `build` (`6/6`), `typecheck` (`9/9`), and all `6` package `typecheck:test` scripts passed (`exit 0`).
     - Standard `pnpm run test` passed (`56/56` files, `1,073/1,073` tests, `exit 0`).
     - Two consecutive uncached `pnpm exec turbo run test --force` runs passed (`56/56` files, `1,073/1,073` tests each, `exit 0`, `database` `1.06s`/`1.21s`, `api` `2.04s`/`2.39s`, `worker` `2.32s`/`2.57s`, `web` `8.05s`/`8.18s`).
@@ -1600,22 +1603,22 @@ To maintain technical integrity and prevent false assumptions, verification evid
     - **`127/127`** distinct live integration tests across `19` files passed **twice consecutively** (`@flowforge/database` `9`/`89` × 2, `@flowforge/worker` `5`/`21` × 2, `@flowforge/api` `5`/`17` × 2, all `exit 0`); deterministic cross-process E2E passed (`exit 0`); isolated Redis DB `/1` `DBSIZE` returned **`0` → `0`**; all `7` PostgreSQL tables had **`0`** residual rows. `test:live-rag` was NOT RUN per instructions.
 - **Known Limitations**:
   - `FLOWFORGE_LIVE_RAG=1` real `gemini-embedding-2` API execution has NOT been run (requires confirmed revocation of the previously exposed key and a fresh rotated worker-only `GEMINI_API_KEY`).
-  - Existing local `flowforge_postgres_data` Docker volume retains an Alpine `musl` → Debian `glibc 2.41` collation version mismatch (`datcollversion = NULL` vs `2.41`) requiring a separately authorized `pg_dump -Fc` → clean Debian `initdb` volume → `pg_restore` rebuild (fresh CI containers initialize cleanly on Debian Trixie).
+  - Reusing an existing database volume across Linux distributions may require a collation compatibility review. Fresh disposable databases do not validate upgrades of existing installations.
   - Without a persistent PostgreSQL `recoveryAttempts` column (no migration introduced in this phase), bounded recovery cycle history lives in BullMQ/Redis (`removeOnComplete`/`removeOnFail` retained `24h` / `1,000` jobs). If Redis loses/evicts ALL recovery history across cycles `1..maxCycles` simultaneously while PostgreSQL remains expired `PROCESSING`, the scheduler cannot distinguish that from a fresh expired document and restarts at cycle `1`.
-  - **Windows-specific development limitation:** Controlled comparison confirmed all `56` files / `1,073` tests pass consistently in Linux container storage (`0.6s–8.2s` per package under uncached `turbo run test --force`), whereas parallel uncached `turbo run test --force` on Windows inside a OneDrive-synced directory experiences severe import IO contention (`database` `461.51s`, `api` `550.81s`), triggering `5s`/`10s` timeouts in `api`, `web`, and child-spawn `worker` tests even though packages pass individually.
+  - On Windows, parallel builds in a synced directory caused file access delays and test timeouts. The same tests passed on an isolated Linux filesystem.
   - Scanned/image-only PDFs fail explicitly with `OCR_NOT_SUPPORTED` (no OCR).
   - Local private filesystem storage (`FLOWFORGE_STORAGE_ROOT`) is single-host; source-repository containment applies when the `pnpm-workspace.yaml` marker is present (in standalone container images without the marker, absolute-path, non-symlink, traversal-free, and UUID-key protections apply). POSIX `0600`/`0700` modes are advisory on Windows (NTFS ACLs govern access).
-  - Exact parameterized cosine scan (`<=>`) is used rather than HNSW to guarantee 100% recall without small-dataset cross-tenant filter under-recall; changing embedding model or dimensions requires re-embedding all documents.
-  - Phase 3E-B (RAG workflow node and grounded Gemini generation) is not yet implemented.
+  - Exact parameterized cosine search scans the eligible rows. Changing embedding model or dimensions requires re-embedding existing documents.
+  - At this point the retrieval node was still pending. Later entries cover its implementation.
 
 ---
 
-## 4. Upcoming Work
+## 4. Retrieval and generation history
 
 ### Milestone 3E-B.1 — RAG Workflow Node Contracts & Static Validation
 
 - **Date**: 2026-12-27
-- **Status**: `COMPLETED` (pending developer review and manual commit)
+- **Status**: `COMPLETED`
 - **Scope**: Introduce `RAG` as a first-class workflow node across `@flowforge/contracts` and `@flowforge/workflow-core` static validation while preserving runtime incompatibility (`linear-v1`) until worker retrieval execution is built in Phase 3E-B.2.
 - **Verification**: `[AGENT-LOCAL]` — see Phase 3E-B.1 report for exact test/typecheck/lint/build results.
 - **Known Limitations**:
@@ -1626,7 +1629,7 @@ To maintain technical integrity and prevent false assumptions, verification evid
 ### Milestone 3E-B.2 — RAG Worker Execution Engine
 
 - **Date**: 2026-12-27
-- **Status**: `COMPLETED` (pending developer review and manual commit)
+- **Status**: `COMPLETED`
 - **Scope**: Enable grounded `INPUT → RAG → TRANSFORM → LLM → OUTPUT` execution inside `apps/worker` and `linear-v1` runtime compatibility while keeping all other RAG shapes (`INPUT → RAG → LLM → OUTPUT`, `INPUT → RAG → OUTPUT`, `INPUT → RAG → TRANSFORM → OUTPUT`, branching RAG) rejected. Add deterministic `, c."id" ASC` tie-breaker in `DocumentRetrievalRepository.searchSimilarChunks`, implement `RagNodeExecutor` (`resolveRagQueryText`, authoritative `context.workspaceId`, `GeminiEmbeddingProvider.embedQuery`, `DocumentRetrievalRepository.searchSimilarChunks`, sanitized header/separator bounded context assembly, cosine drift validation/clamping, metadata check across all returned rows, `RagRetrievalResultSchema` validation, secret/SQL redaction without raw `cause`), add `RAG_PROVIDER_NOT_CONFIGURED`/`RAG_PROVIDER_FAILED`/`RAG_RETRIEVAL_FAILED` error classes and queue mappings, and wire into `DeterministicWorkflowRunner` and `FlowForgeWorkerService`.
 - **Verification**: `[AGENT-LOCAL]` — see Phase 3E-B.2 report for exact offline, live PostgreSQL 17/pgvector, and live API/worker integration results.
 - **Known Limitations**:
@@ -1637,7 +1640,7 @@ To maintain technical integrity and prevent false assumptions, verification evid
 ### Milestone 3E-B.2.1 — RAG Runtime Hardening
 
 - **Date**: 2026-12-27
-- **Status**: `COMPLETED` (pending developer review and manual commit)
+- **Status**: `COMPLETED`
 - **Scope**: Address five review findings on Phase 3E-B.2: (1) minimize `ExecutionJobOutcome` in BullMQ return values and `QueueEvents` to `{ action, executionId, outboxEventId, status, reason? }`; (2) enforce grounded RAG data-flow validation (`UNGROUNDED_RAG_WORKFLOW`) in `validateWorkflowRuntimeCompatibility` covering literal and reference queries, last-write-wins `TRANSFORM` rule resolution, and LLM prompt sourcing; (3) add real BullMQ + Redis + PostgreSQL 17/pgvector integration suite (`rag-outbox-bullmq.spec.ts`) verifying E2E execution, Redis/log minimization, duplicate delivery, cross-workspace isolation, checkpoint reuse, empty retrieval, and terminal failures; (4) disable `@google/genai`'s hidden 5-attempt `embedContent` retry loop (`httpOptions.retryOptions.attempts = 1`) and add bounded abort-aware equal-jitter in-process retries (`3` attempts) for transient read-only RAG embedding/retrieval calls without retrying permanent errors or changing uncertain LLM rules; (5) introduce and enforce `RAG_RESOLVED_PROMPT_MAX_CHARS = 40,000` on grounded RAG workflows before `LlmInvocation` creation while leaving non-RAG workflows untouched.
 - **Verification**: `[AGENT-LOCAL]` — see Phase 3E-B.2.1 report for exact test/typecheck/lint/build and patch integrity metadata.
 - **Known Limitations**:
@@ -1647,11 +1650,34 @@ To maintain technical integrity and prevent false assumptions, verification evid
 ### Milestone 3E-B.2.2 — Targeted Correctness Fixes (Literal Boundary & Fail-Closed Retry Classification)
 
 - **Date**: 2026-12-27
-- **Status**: `COMPLETED` (pending developer review and manual commit)
+- **Status**: `COMPLETED`
 - **Scope**: (1) Replace `contiguousRun.includes(needle)` in `packages/workflow-core/src/runtime-compatibility.ts` with Unicode word-boundary matching (`[\p{L}\p{M}\p{N}_]`, surrogate-pair aware) so literal `"text"` no longer matches `"Context:"` while preserving multi-segment contiguous runs, punctuation, and Unicode queries; (2) add optional `transientNetwork` flag on `EmbeddingProviderError` (`GeminiEmbeddingProvider`) without changing existing document-ingestion `retryable` semantics, and tighten `RagNodeExecutor` to retry **only** explicitly transient embedding errors (`EMBEDDING_RATE_LIMITED`, `EMBEDDING_TIMEOUT`, `EMBEDDING_PROVIDER_UNAVAILABLE` with HTTP `5xx` or `transientNetwork: true`) and established transient Prisma/PostgreSQL/socket codes (`P1001`/`P1002`/`P1008`/`P1017`/`P2024`/`P2034`, SQLSTATE `08000`/`08001`/`08003`/`08004`/`08006`/`40001`/`40P01`/`53300`/`55P03`/`57P01`/`57P02`/`57P03`, socket `ECONNRESET`/`ECONNREFUSED`/`ETIMEDOUT`/`EPIPE`/`EAI_AGAIN`/`UND_ERR_*`), failing closed on all unknown, domain, syntax, and programming errors.
 - **Verification**: `[AGENT-LOCAL]` — see Phase 3E-B.2.2 report for exact verification counts and patch integrity metadata.
 
-  - Frontend `RAG` editor node/inspector and live Gemini workflow E2E remain deferred to Phase 3E-B.3+.
+### Milestone 3E-B.3A — Grounded Answer Generation & Citation Verification
+
+- **Date**: 2026-12-28
+- **Status**: `COMPLETED`
+- **Scope**: Add opt-in `responseMode: 'grounded_rag_answer'` on `LlmNodeConfigSchema` (restricted to grounded `INPUT → RAG → TRANSFORM → LLM → OUTPUT` in `linear-v1`), strict grounded-answer/citation Zod contracts and JSON Schema in `@flowforge/contracts/src/workflow/node-configs/grounded-answer.ts`, Interactions API `response_format` support in `GeminiLlmProvider`, deterministic `source-N` citation verification and metadata resolution strictly from persisted `RAG` checkpoints (`apps/worker/src/runtime/grounded-answer-verifier.ts`), PostgreSQL cross-workspace `READY` chunk ownership verification, deterministic empty-retrieval `INSUFFICIENT_EVIDENCE` short-circuit (`0` LLM calls), `GROUNDED_ANSWER_INVALID` sanitized terminal error (`UnrecoverableError`), and consistent citation re-validation across `RESPONSE_STORED` and `COMPLETED` recovery (zero schema/migration changes).
+- **Verification**: `[AGENT-LOCAL]` — see Phase 3E-B.3A report for exact test/typecheck/lint/build and patch integrity metadata.
+- **Known Limitations**:
+  - Citation membership validation proves cited `source-N` IDs map to included workspace-scoped `READY` chunks from the `RAG` checkpoint; it does not prove semantic factual entailment.
+  - Prompt delimiters and grounding system instructions are defense-in-depth rather than a complete guarantee against prompt injection.
+  - At this milestone, full RAG authoring, a citation viewer and structured live verification remained open.
+
+### Milestone 3E-B.3A.1 — Grounded Answer Security & Recovery Hardening
+
+- **Date**: 2026-12-28
+- **Status**: `COMPLETED`
+- **Scope**: Address four independent-review findings on top of Phase 3E-B.3A without schema/migration changes: (1) move authoritative PostgreSQL verification (`GroundedSourceVerifier`, `verifyGroundedRagCheckpointAgainstDatabase`) of **all** included `RAG` chunks (including uncited ones), exact `Document`/`DocumentChunk` content & metadata, canonical `assembleRagContextFromChunks` context equality, and recovered `TRANSFORM` prompt consistency strictly **before** `beginInvocation()` and `generateText()`; (2) remove silent skipping when `documentChunk.findMany` is unavailable so non-empty grounded checkpoints fail closed with `SOURCE_VERIFIER_UNAVAILABLE`, while preserving empty-retrieval `INSUFFICIENT_EVIDENCE` short-circuiting and uncertain `REQUEST_STARTED`/`OUTCOME_UNKNOWN` recovery (including when upstream `INPUT`/`RAG`/`TRANSFORM` checkpoints were altered during crash); (3) validate `COMPLETED` `INPUT`, `RAG`, `TRANSFORM`, and `LLM` checkpoints on recovery (`verifyRecoveredGroundedLlmNodeOutput`, `text === grounded.answer`, authoritative `citations`/`sources`, and durable `LlmInvocation.response` equality) with zero duplicate external calls; (4) fix stale BullMQ `getJob()` snapshot polling in `async-outbox-bullmq.spec.ts` and `grounded-rag-bullmq.spec.ts` by re-fetching the job after observing terminal Redis state.
+- **Verification**: `[AGENT-LOCAL]` — see Phase 3E-B.3A.1 report for exact offline, live PostgreSQL 17/pgvector, repeated BullMQ run, quality-gate, and cumulative patch checksum results.
+
+### Milestone 3E-B.3A.2 — Final Grounded Recovery Consistency Fixes
+
+- **Date**: 2026-12-30
+- **Status**: `COMPLETED`
+- **Scope**: Close two remaining recovery consistency gaps on top of Phase 3E-B.3A.1 without schema/migration changes: (1) add explicit `OUTPUT` checkpoint verification in `verifyRecoveredCompletedNodeCheckpoint` (`OUTPUT_INTEGRITY_MISMATCH`) recomputing expected output from the pinned `OUTPUT` executor config and verified upstream outputs via canonical JSON before `completeExecution` without silently overwriting corrupted checkpoints; (2) harden `COMPLETED` grounded `LLM` checkpoint verification to require `LlmInvocation.status === COMPLETED` (rejecting missing repo capability, missing rows, `FAILED`, `RESPONSE_STORED`, unexpected states, null/malformed responses, and provider/model/`providerResponseId` mismatches) with full canonical `GroundedLlmNodeOutput` comparison for non-empty retrieval, exact `buildEmptyRetrievalGroundedOutput()` equality with zero invocation rows for empty retrieval, and preserved `REQUEST_STARTED -> OUTCOME_UNKNOWN` / `OUTCOME_UNKNOWN` non-replay handling.
+- **Verification**: `[AGENT-LOCAL]` — see Phase 3E-B.3A.2 report for exact offline, live PostgreSQL 17/pgvector/BullMQ, quality-gate, and cumulative patch checksum results.
 
 ---
 

@@ -1,67 +1,21 @@
-# FlowForge AI — Technical Decision Register
+# ForgeFlow technical decisions
 
-**Document Version**: 1.0.0  
-**Status**: APPROVED BASELINE  
-**Milestone**: 1F-B1
+## Current decisions
 
----
+| Decision                                         | Why                                                                          | Constraint                                                        |
+| ------------------------------------------------ | ---------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| TypeScript monorepo with pnpm, Turborepo and Zod | Share API and worker contracts with the Next.js UI.                          | Keep database and provider code server-side.                      |
+| NestJS admission and separate Node worker        | Decouple HTTP latency from ingestion and generation.                         | Persist work before queuing and assume duplicate delivery.        |
+| PostgreSQL, Prisma and pgvector                  | Keep tenant checks, provenance and durable state together.                   | Revisit exact search only after measuring corpus size and recall. |
+| Redis and BullMQ                                 | Reuse an existing job delivery mechanism.                                    | Keep documents and answers out of job return values.              |
+| Opt-in structured answers                        | Preserve plain-text workflows while supporting verifiable source identities. | Membership checks cannot establish semantic entailment.           |
+| Fake SDK clients for repeatable verification     | Exercise the real adapters and worker path without spending money.           | Real schema acceptance needs a separate authorized run.           |
 
-## 1. Purpose
+## Proposed direction
 
-The Technical Decision Register serves as the central index and governance record for architectural and engineering choices made across the FlowForge AI platform.
+Use a bounded TypeScript agent in the existing worker for Phase 4. The [proposal](docs/handover/AGENTIC_AI_ROADMAP.md) describes tool boundaries, durability and cancellation. LangGraph, MCP, a general DAG executor and additional visual authoring are outside the MVP. Hosting, evidence retention and evaluation thresholds remain open.
 
-Its primary objectives are:
-
-1. **Clarity**: Document what technologies, architectures, and design patterns were selected and why.
-2. **Context**: Explain the engineering trade-offs and alternatives evaluated.
-3. **Traceability**: Clearly distinguish between choices that are **implemented and verified** versus choices that are **approved for future milestones**.
-4. **Governance**: Provide a structured change-control process for modifying accepted technical decisions as the codebase evolves.
-
----
-
-## 2. Decision Status Definitions
-
-Every architectural and technology decision is classified under one of four statuses:
-
-- **ACCEPTED**: The technical decision or architecture strategy is formally approved for the platform. _(Note: An ACCEPTED status indicates architectural consensus; it does not imply that the feature or infrastructure is already implemented in code)._
-- **PROPOSED**: A candidate design or technology choice currently under evaluation, awaiting benchmarking or formal sign-off.
-- **DEFERRED**: A technical choice intentionally postponed until a subsequent project milestone (e.g., exact cloud hosting provider, production performance thresholds).
-- **SUPERSEDED**: A previously accepted decision that has been formally replaced by a newer Architecture Decision Record (ADR).
-
----
-
-## 3. Technology Decision Register
-
-The following register details the technology choices approved for FlowForge AI, their scope, architectural role, and actual implementation status in the codebase:
-
-| Technology                       | Category            | Role in FlowForge AI                                                                                          | Verified Status / Version                                                   | Architecture Status                    |
-| -------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | -------------------------------------- |
-| **TypeScript**                   | Language            | Unified strict language across all frontend, backend, worker, and contract packages.                          | Installed: `6.0.3` (Monorepo root, extending `tsconfig.base.json`)          | **ACCEPTED** (Implemented)             |
-| **Node.js LTS**                  | Runtime             | Server execution environment for API, worker, and build tooling.                                              | Runtime: `v26.12.1` LTS (pinned via `.nvmrc` and `engines`)                 | **ACCEPTED** (Implemented)             |
-| **pnpm**                         | Package Manager     | Fast, deterministic workspace dependency management with strict isolation.                                    | Installed: `12.16.1` (pinned via `packageManager` and lockfile)             | **ACCEPTED** (Implemented)             |
-| **Turborepo**                    | Monorepo Tooling    | High-performance task orchestration, caching, and upstream build dependency pipeline.                         | Installed: `2.11.10` (`turbo.json`)                                         | **ACCEPTED** (Implemented)             |
-| **Next.js**                      | Frontend Framework  | React App Router frontend delivering the workflow editor canvas and dashboard.                                | Installed: `16.4.5` (`apps/web`)                                            | **ACCEPTED** (Foundation Implemented)  |
-| **React**                        | UI Library          | Component hierarchy and interactive canvas rendering.                                                         | Installed: `19.3.1` (`apps/web`)                                            | **ACCEPTED** (Foundation Implemented)  |
-| **React Flow**                   | UI Canvas           | Node-based visual graph builder for workflow authoring.                                                       | Planned for Phase 3 (`@xyflow/react`)                                       | **ACCEPTED** (Planned)                 |
-| **NestJS**                       | Backend Framework   | Structured, modular API gateway enforcing validation, route prefixes, and DI.                                 | Installed: `12.3.2` (`apps/api`)                                            | **ACCEPTED** (Foundation Implemented)  |
-| **PostgreSQL**                   | Relational Database | System of record for users, workspaces, workflows, immutable versions, executions, and `pgvector` embeddings. | Installed: `pgvector/pgvector:1.0.0-pg17-trixie` (`vector 1.0.0`, Prisma 7) | **ACCEPTED** (Implemented)             |
-| **Prisma**                       | ORM                 | Type-safe database client, schema definitions, and automated SQL migrations.                                  | Installed: `7.9.1` (`@flowforge/database`, `@prisma/adapter-pg`)            | **ACCEPTED** (Implemented)             |
-| **Redis**                        | In-Memory Store     | Backing store for BullMQ distributed job queues and future ephemeral SSE Pub/Sub.                             | Installed: `7.4-alpine` (`noeviction` for BullMQ; Pub/Sub Planned)          | **ACCEPTED** (BullMQ Implemented)      |
-| **BullMQ**                       | Distributed Queue   | Persistent, at-least-once asynchronous task queue for worker dispatch and retries.                            | Installed: `6.7.16` (`apps/worker` OutboxRelay + Queue Worker)              | **ACCEPTED** (Implemented)             |
-| **LangGraph**                    | AI Orchestration    | Stateful multi-turn agent coordination where cyclic reasoning loops are required.                             | Planned for Phase 4                                                         | **ACCEPTED** (Planned)                 |
-| **Model Context Protocol (MCP)** | Tool Integration    | Official TypeScript SDK v2 for standard, sandboxed external tool execution.                                   | Planned for Phase 3 (`@modelcontextprotocol/sdk`)                           | **ACCEPTED** (Planned)                 |
-| **Zod**                          | Validation          | Runtime schema validation for API payloads, LLM structured outputs, and tool schemas.                         | Installed: `4.x` (`@flowforge/contracts`)                                   | **ACCEPTED** (Implemented)             |
-| **REST**                         | API Protocol        | Stateless HTTP interface for auth, CRUD, publishing, and async execution initiation.                          | Implemented: `/api/v1/*` (`apps/api` Phase 3B-A/3B-B/3D-A)                  | **ACCEPTED** (Implemented)             |
-| **Server-Sent Events (SSE)**     | Live Streaming      | Unidirectional real-time event streaming from NestJS API to frontend canvas.                                  | Planned (UI uses bounded polling in Phase 3D-A)                             | **ACCEPTED** (Planned)                 |
-| **Vitest**                       | Testing Framework   | High-performance ESM test runner for unit, integration, and process smoke testing.                            | Installed: `5.1.0` (All apps & packages)                                    | **ACCEPTED** (Implemented)             |
-| **Docker**                       | Containerization    | Multi-stage container images for local Docker Compose and production deployment.                              | Compose: PostgreSQL 17 + Redis 7.4; App Dockerfiles Planned                 | **ACCEPTED** (Dev Harness Implemented) |
-| **GitHub Actions**               | CI/CD               | Automated lint, format, typecheck, and live PostgreSQL/Redis integration validation.                          | Implemented: `.github/workflows/ci.yml`                                     | **ACCEPTED** (Implemented)             |
-
----
-
-## 4. Architecture Decision Index
-
-The platform maintains standalone Architecture Decision Records under [`docs/adr/`](file:///c:/Users/100ra/OneDrive/Desktop/FlowForge/docs/adr) to capture the context, trade-offs, and consequences of critical engineering designs:
+## Foundation decisions
 
 | ADR ID       | Title                                    | Status       | Brief Rationale                                                                                                                                              | Link                                                                    | Implementation State                         |
 | ------------ | ---------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- | -------------------------------------------- |
@@ -70,30 +24,9 @@ The platform maintains standalone Architecture Decision Records under [`docs/adr
 | **ADR-0003** | DAG Workflows and Immutable Versions     | **ACCEPTED** | Models workflows as acyclic graphs (DAGs) rejected at design time if cyclic; published workflows snapshot into immutable versions for auditability.          | [ADR-0003](./docs/adr/0003-dag-workflows-and-immutable-versions.md)     | **Implemented (Phases 2B–2C2)**              |
 | **ADR-0004** | At-Least-Once Processing and Reliability | **ACCEPTED** | Designs for at-least-once queue delivery, idempotent node retries, and transactional outbox. Rejects false claims of exactly-once external side effects.     | [ADR-0004](./docs/adr/0004-at-least-once-processing-and-reliability.md) | **Core Implemented (Phases 2C-C3A–3D-A)**    |
 
----
+## Implementation notes
 
-## 5. Open Technical Decisions
-
-The following architectural choices are explicitly marked as **OPEN** and await benchmarking, experimental spikes, or infrastructure selection during subsequent phases:
-
-1. **Exact PostgreSQL & Redis Release Versions**:
-   - _Status_: **OPEN PROPOSAL** (PostgreSQL 16.x / Redis 7.x proposed as baseline candidates).
-   - _Resolution Strategy_: Specific minor release tags and container base images will be validated during Phase 2 setup.
-2. **Conditional DAG Branch Join Semantics**:
-   - _Status_: **OPEN DECISION** (Wait-all-active proposed default).
-   - _Resolution Strategy_: Determine whether a converging node requires all incoming edges to complete (`AND` join) or triggers on the first active edge (`ANY` join). To be prototyped in `packages/workflow-core`.
-3. **External Side-Effect Deduplication & Reconciliation**:
-   - _Status_: **OPEN DECISION**.
-   - _Resolution Strategy_: Because third-party APIs (e.g. GitHub comments) may lack native idempotency keys, evaluate capturing and persisting external response IDs to detect duplicate dispatches during worker retries.
-4. **Credential Encryption Key Management**:
-   - _Status_: **OPEN PROPOSAL** (AES-256-GCM with environment master key proposed for V1).
-   - _Resolution Strategy_: Evaluate transition path to KMS (AWS KMS or HashiCorp Vault) for production deployments.
-5. **Production Cloud Hosting Provider**:
-   - _Status_: **DEFERRED** (Railway vs. AWS ECS vs. DigitalOcean App Platform).
-   - _Resolution Strategy_: Multi-stage container builds will ensure vendor neutrality. Hosting provider selection will be finalized based on operational cost during Milestone 4.
-6. **Execution History Purge & Retention Policy**:
-   - _Status_: **OPEN PROPOSAL** (30-day default retention).
-   - _Resolution Strategy_: Define whether older executions are soft-deleted, exported to cold S3 storage, or permanently pruned via scheduled background cron jobs.
+The following decisions record the implementation sequence. Current behavior and limitations are summarized in [architecture](ARCHITECTURE.md).
 
 ### Phase 3D-B Addition — Durable LLM Invocation Ledger & Stateless Single-Request Gemini Adapter
 
@@ -104,7 +37,7 @@ The following architectural choices are explicitly marked as **OPEN** and await 
 ### Phase 3E-A Addition — `pgvector`, Per-Chunk `gemini-embedding-2`, and Exact Cosine Retrieval
 
 - **Decision**: Upgrade PostgreSQL to `pgvector/pgvector:1.0.0-pg17-trixie` (`vector 1.0.0`, column `vector(768)` with `CHECK ("embeddingDimensions" = 768)`), store raw files privately behind `DocumentStorage` (`LocalPrivateDocumentStorage` enforcing absolute paths outside the detected source repository under `FLOWFORGE_STORAGE_ROOT`), pre-check PDF page counts via `unpdf@3.1.0` `getDocumentProxy` before extracting text (no OCR; proxy released on success/failure), chunk deterministically (`2000` chars max, `200` overlap), embed **one chunk per `embedContent` call** (bounded concurrency `3`, coordinated batch `AbortController`) with `gemini-embedding-2` and task-prefixed text (`task: question answering | query: ...`, `title: ... | text: ...`), persist chunks in bounded 50-row parameterized batches (`15s` tx timeout), fail directly `PROCESSING -> FAILED` on final-attempt retry exhaustion, and query using exact parameterized cosine distance (`<=>`) filtered strictly by `workspaceId`, `Document.status = 'READY'`, `embeddingModel`, and `embeddingDimensions = 768`.
-- **Rationale**: `gemini-embedding-2` aggregates multiple plain string inputs into a single vector per request and uses task-prefixed text instead of legacy `taskType`. Per-chunk calls preserve exact 1-to-1 ordering. Exact cosine scans guarantee 100% recall without small-dataset cross-tenant approximate HNSW filter under-recall.
+- **Rationale**: `gemini-embedding-2` aggregates multiple plain string inputs into a single vector per request and uses task-prefixed text instead of legacy `taskType`. Per-chunk calls preserve exact 1-to-1 ordering. An exact cosine scan ranks eligible rows without approximate index filtering. Semantic recall still requires evaluation.
 - **Trade-offs & Limitations**: Scanned PDFs fail explicitly with `OCR_NOT_SUPPORTED`; switching embedding models or dimensions requires re-embedding all documents; local filesystem storage is single-host until an S3-compatible `DocumentStorage` adapter is introduced; `gemini-embedding-001` fallback is intentionally prohibited.
 
 ### Phase 3D-B.1 Addition — Shared Runtime Compatibility Gate, Atomic Preflight Rejection & Auth Origin Matrix
@@ -133,29 +66,20 @@ The following architectural choices are explicitly marked as **OPEN** and await 
 - **Decision**: Replace substring literal-query matching in `runtime-compatibility.ts` with Unicode word-boundary matching (`[\p{L}\p{M}\p{N}_]`, surrogate-pair safe, contiguous text runs only). Add optional `transientNetwork` boolean metadata on `EmbeddingProviderError` (`GeminiEmbeddingProvider`) without changing existing `retryable` behavior for document ingestion, and tighten `RagNodeExecutor` to retry only explicitly transient embedding errors (`EMBEDDING_RATE_LIMITED`, `EMBEDDING_TIMEOUT`, `EMBEDDING_PROVIDER_UNAVAILABLE` with HTTP `5xx` or `transientNetwork: true`) and established transient Prisma/PostgreSQL/socket codes (`P1001`, `P1002`, `P1008`, `P1017`, `P2024`, `P2034`; SQLSTATE `08000`, `08001`, `08003`, `08004`, `08006`, `40001`, `40P01`, `53300`, `55P03`, `57P01`, `57P02`, `57P03`; socket `ECONNRESET`, `ECONNREFUSED`, `ETIMEDOUT`, `EPIPE`, `EAI_AGAIN`, `UND_ERR_*`).
 - **Rationale**: Prevents partial-word false positives such as literal `"text"` matching `"Context:"` (or `"cafe"` matching NFD `"cafe\u0301"`). Eliminates blind retries of unknown, programming, permission, syntax, or validation errors while keeping document-ingestion retries and terminal execution idempotency intact.
 
----
+### Phase 3E-B.3A.2 Addition — `COMPLETED` `OUTPUT` Verification & Strict `LlmInvocation` Lifecycle Consistency
 
-## 6. Change-Control Process
+- **Decision**: Verify `COMPLETED` `OUTPUT` checkpoints deterministically against the pinned `OUTPUT` executor config and verified upstream outputs (`OUTPUT_INTEGRITY_MISMATCH` before `completeExecution`, never overwriting corrupted rows). For `COMPLETED` grounded `LLM` checkpoints, allow **only** `LlmInvocation.status === COMPLETED` with a non-null schema-valid response matching ledger columns (`provider`, `model`, `providerResponseId`) and full canonical equality across the reconstructed `GroundedLlmNodeOutput` (non-empty retrieval), or `null` invocation with exact canonical `buildEmptyRetrievalGroundedOutput()` equality (empty retrieval), while rejecting missing repo capability, missing rows, `FAILED`, `RESPONSE_STORED`, malformed/null responses, and forged outputs, and preserving `REQUEST_STARTED`/`OUTCOME_UNKNOWN` uncertainty handling without replay.
+- **Rationale**: In the runtime lifecycle, `completeInvocation` (`RESPONSE_STORED -> COMPLETED`) strictly precedes `nodeRepo.completeNodeAttempt` (`RUNNING -> COMPLETED`), so `RESPONSE_STORED` is only valid prior to `LLM` node completion — never alongside an already-`COMPLETED` `LLM` checkpoint. Full canonical output comparison closes metadata spoofing (`model`, `interactionId`, `provider`, `usage`) and `OUTPUT` tampering gaps before `Execution` can reach `COMPLETED`.
 
-To preserve architecture integrity, technical decisions recorded in this register or in `docs/adr/` must follow a disciplined, lightweight change process:
+### Phase 3E-B.3A.1 Addition — Fail-Closed Pre-Provider Verification, Recovery Integrity & BullMQ Snapshot Polling
 
-```text
-1. Problem Identification
-   └── Identify the concrete technical limitation, scalability bottleneck, or requirement gap.
+- **Decision**: Inject a typed `GroundedSourceVerifier` (defaulting to `createPrismaGroundedSourceVerifier(prisma)`, returning `null` if `documentChunk.findMany` is unavailable) and enforce fail-closed verification of **all** included `RAG` chunks (including uncited ones), exact DB content/metadata/embedding compatibility, canonical `assembleRagContextFromChunks` equality, and recovered `TRANSFORM` prompt consistency strictly **before** `beginInvocation()` and `generateText()` for fresh grounded invocations. Re-verify `INPUT`/`RAG`/`TRANSFORM`/`LLM` on `COMPLETED` checkpoint reuse (`GroundedLlmNodeOutputSchema`, `text === grounded.answer`, authoritative `citations`/`sources`, and durable `LlmInvocation.response` when present), while deferring upstream re-checks when an existing `LLM` invocation is already `REQUEST_STARTED`/`OUTCOME_UNKNOWN` and `LLM` is not `COMPLETED`. Re-fetch BullMQ job snapshots strictly after observing terminal Redis state in integration tests.
+- **Rationale**: Prevents foreign, deleted, non-`READY`, or tampered checkpoints from ever triggering external provider calls or creating `LlmInvocation` rows, removes silent verification skips on partial Prisma mocks, closes `COMPLETED` checkpoint spoofing during crash recovery, preserves uncertain-invocation non-replay guarantees, and eliminates stale-snapshot races in BullMQ test assertions.
 
-2. Alternative Comparison
-   └── Formulate at least two alternative approaches, evaluating engineering complexity,
-       performance impact, and compatibility with the monorepo boundary model.
+### Phase 3E-B.3A Addition — Opt-In Grounded Answer Mode, `source-N` Checkpoint Resolution & Pre-Storage Verification
 
-3. Developer Consensus
-   └── Obtain explicit approval from the lead developer before committing to new dependencies
-       or structural changes.
-
-4. ADR & Documentation Update
-   └── Create a new ADR (or mark an existing ADR as SUPERSEDED) and update
-       TECHNICAL_DECISIONS.md, PRD.md, and ARCHITECTURE.md accordingly.
-```
+- **Decision**: Add optional `responseMode?: 'text' | 'grounded_rag_answer'` to `LlmNodeConfigSchema` (allowed only on grounded `INPUT -> RAG -> TRANSFORM -> LLM -> OUTPUT`), keep `LlmInvocation.response` storing the normalized raw provider `LlmInvocationResult` (JSON string in `text`), and return `GroundedLlmNodeOutput` (`{ ...LlmInvocationResult, text: verified.answer, grounded }`) from the `LLM` `NodeExecution`. Forward `@google/genai` Interactions API `response_format: { type: 'text', mime_type: 'application/json', schema: GROUNDED_ANSWER_JSON_SCHEMA }` (only `{ status, answer, citations: [{ sourceId }] }`, `.strict()`), resolve all authoritative metadata (`documentId`, `chunkId`, `documentDisplayName`, `pageNumber`, `chunkIndex`) strictly from the persisted `RAG` checkpoint (`source-1..source-N` matching `ragResult.chunks[0..N-1]`), verify cited chunks belong to `READY` documents in `execution.workspaceId` via PostgreSQL, short-circuit empty retrieval directly to `INSUFFICIENT_EVIDENCE` with `0` LLM calls, transition invalid model responses via `REQUEST_STARTED -> FAILED` (`GROUNDED_ANSWER_INVALID`, `UnrecoverableError`), and re-run verification during `RESPONSE_STORED`/`COMPLETED` recovery.
+- **Rationale**: Zero database migrations and zero breaking changes to legacy non-RAG or RAG workflows. Because `LlmInvocationRepository` permits `REQUEST_STARTED -> FAILED` (not `RESPONSE_STORED -> FAILED`), validating before `recordInvocationResponse` prevents unvalidated/fabricated model responses from entering durable `LlmInvocation.response` while guaranteeing zero automatic retries. Re-verifying on `RESPONSE_STORED` and `COMPLETED` recovery guarantees tampered or invalid stored outputs are never returned.
+- **Trade-offs & Limitations**: Citation membership validation cannot verify semantic factual entailment of claims against source text; prompt delimiters and grounding instructions remain defense-in-depth against document prompt injection.
 
 ---
-
-_End of Technical Decision Register._

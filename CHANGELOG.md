@@ -1,15 +1,21 @@
 # Changelog
 
-All notable changes to FlowForge AI will be documented in this file.
+Changes to ForgeFlow. Historical entries retain the original FlowForge package and product names.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-> **Important Foundation Notice**: FlowForge AI is currently in active Phase 1 engineering foundation. Application features, workflow execution engine, database schemas, and visual editor are not yet implemented. No production release has been tagged.
+This is a development checkpoint. See the [current scope](README.md) and [roadmap](DEVELOPMENT_PLAN.md) for the distinction between delivered features and proposals.
 
 ---
 
 ## [Unreleased]
+
+### Phase 3E checkpoint
+
+- Added a separate opt-in grounded verification command with a fake SDK mode, a unique synthetic fact, a missing fact and an empty second workspace. The check validates persisted citations, bounds calls and cleans up its own data.
+- Added offline safety tests for opt-in, CI refusal, disposable database restrictions, input and output limits, and uncertain SDK outcomes.
+- Consolidated the developer handover around research assistance. The autonomous agent is proposed for Phase 4.
 
 ### Added
 
@@ -248,7 +254,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Implemented `planPhase3ALinearWorkflow` reusing `WorkflowGraphSchema` and `@flowforge/workflow-core`'s `validateWorkflowPublishReadiness` / `topologicalNodeIds` while restricting execution to linear `INPUT -> TRANSFORM -> OUTPUT` graphs and running graph preflight before transitioning `Execution` `PENDING -> RUNNING`.
   - Implemented `NodeExecutor` (`InputNodeExecutor` enforcing non-null JSON object inputs when fields are declared, declarative `TransformNodeExecutor` supporting `json_pick`, `json_set`, `template_string`, `math_op`, and `OutputNodeExecutor`), `NodeExecutorRegistry`, prototype-safe bounded JSON traversal/resolution (`resolveValueReference`, `resolveRequiredValueBinding`), and typed `WorkflowRuntimeError` hierarchy (`UnsupportedWorkflowShapeError`, `InvalidPublishedWorkflowError`, `UnsupportedNodeOperationError`, `InvalidNodeInputError`, `MissingDataReferenceError`, `TransformExecutionError`, `RuntimePersistenceError`).
   - Implemented `DeterministicWorkflowRunner` with atomic C4A `PENDING -> RUNNING` admission control, short-transaction C4A/C4B checkpoint/lifecycle persistence outside pure compute, fail-fast downstream halting, secondary persistence error surfacing, and isolated per-execution value maps.
-  - Implemented a strictly guarded local demo CLI (`pnpm --filter @flowforge/worker demo` and scoped `demo:cleanup`) via `src/demo/` requiring `FLOWFORGE_DEMO_DATABASE_URL` targeting local `flowforge_dev` on port `5432` (no `DATABASE_URL` fallback, refusing `flowforge_test`, port `5000`, and remote hosts).
+  - Implemented a strictly guarded local demo CLI (`pnpm --filter @flowforge/worker demo` and scoped `demo:cleanup`) via `src/demo/` requiring `FLOWFORGE_DEMO_DATABASE_URL` targeting local `flowforge_dev` on port `5432` (no `DATABASE_URL` fallback, refusing `flowforge_test`, unapproved ports, and remote hosts).
   - Added offline unit tests (`apps/worker/test/runtime-workflow.spec.ts`, `apps/worker/test/demo-safety.spec.ts`), live PostgreSQL 17 E2E/5-client concurrency integration tests (`apps/worker/test/integration/execution-runtime.spec.ts`), streamlined `README.md` for first-screen clarity, and added CI live worker integration verification in `.github/workflows/ci.yml`.
 - **API Authentication, Refresh Sessions & Trusted Actor Identity (`packages/contracts`, `packages/database`, `apps/api`, Milestone 3B-A)**:
   - Added shared auth DTOs and schemas (`RegisterRequestSchema`, `LoginRequestSchema`, `AuthTokenResponse`, `AuthUserDto`, `AuthenticatedActorDto`, `normalizeAuthEmail`) to `@flowforge/contracts`.
@@ -275,6 +281,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added additive Prisma migration `20261219120000_add_llm_invocation_ledger` (`LlmInvocationStatus`, `LlmInvocation` with `@@unique([executionId, nodeId])` and SHA-256 `requestFingerprint`) and lease-fenced `LlmInvocationRepository` (`REQUEST_STARTED -> RESPONSE_STORED -> COMPLETED | OUTCOME_UNKNOWN | FAILED` with `LLM_INVOCATION_*` audit events).
   - Added official `@google/genai@3.11.1` Interactions API adapter (`GeminiLlmProvider`) forcing `store: false`, `stream: false`, `automatic_continuation: false`, `retries: { strategy: 'none' }`, `maxRetries: 0`, combined `AbortSignal` + bounded timeout cleanup, worker-only `GEMINI_API_KEY`/`GEMINI_MODEL`/`LLM_REQUEST_TIMEOUT_MS` config, linear planner support for `INPUT -> LLM -> OUTPUT` and `INPUT -> TRANSFORM -> LLM -> OUTPUT`, `RESPONSE_STORED` reuse without duplicate calls, and `OUTCOME_UNKNOWN` ambiguity handling mapped to BullMQ `UnrecoverableError`.
   - Extended visual editor (`+ LLM` button, Gemini inspector, `Starter Gemini LLM` template, `Linear Runtime Ready` badge, `MEMBER` read-only) and execution detail UI (safe plain-text `LLM Response` card showing returned usage metadata only + `Ambiguous LLM Provider Outcome` warning), plus opt-in fail-closed `apps/worker/scripts/verify-live-llm-e2e.mjs` (`test:live-llm`).
+- **Final Grounded Recovery Consistency Fixes (`apps/worker`, Milestone 3E-B.3A.2)**:
+  - Added explicit `OUTPUT` checkpoint recomputation (`OUTPUT_INTEGRITY_MISMATCH`) against pinned workflow config and verified upstream outputs prior to `completeExecution` without silently overwriting corrupted checkpoints.
+  - Enforced strict `LlmInvocation` lifecycle consistency for `COMPLETED` grounded `LLM` checkpoints (requiring `COMPLETED` with non-null schema-valid response, matching `provider`/`model`/`providerResponseId`, and full canonical `GroundedLlmNodeOutput` equality for non-empty retrieval; requiring zero invocation rows and exact `buildEmptyRetrievalGroundedOutput()` equality for empty retrieval; rejecting missing repo capability, missing rows, `FAILED`, `RESPONSE_STORED`, and altered metadata; preserving `REQUEST_STARTED`/`OUTCOME_UNKNOWN` uncertainty handling).
+  - Expanded offline and live PostgreSQL 17/BullMQ regression suites confirming zero embedding/LLM calls and zero successful completions after any integrity mismatch.
+- **Grounded Answer Security & Recovery Hardening (`apps/worker`, Milestone 3E-B.3A.1)**:
+  - Enforced fail-closed pre-provider verification (`GroundedSourceVerifier`, `SOURCE_VERIFIER_UNAVAILABLE`, `SOURCE_INTEGRITY_MISMATCH`, `CONTEXT_INTEGRITY_MISMATCH`, `TRANSFORM_INTEGRITY_MISMATCH`) of all included `RAG` chunks (including uncited ones), authoritative PostgreSQL `Document`/`DocumentChunk` fields, canonical `assembleRagContextFromChunks` context assembly, and recovered `TRANSFORM` prompts strictly before `beginInvocation()` and `generateText()`, preserving empty-retrieval short-circuiting and uncertain `REQUEST_STARTED`/`OUTCOME_UNKNOWN` recovery.
+  - Added `verifyRecoveredGroundedLlmNodeOutput` and `COMPLETED` checkpoint integrity checks for `INPUT`, `RAG`, `TRANSFORM`, and `LLM` (including `text === grounded.answer`, authoritative `citations`/`sources`, and durable `LlmInvocation.response` agreement) without duplicating completed calls.
+  - Fixed stale `getJob()` snapshot polling in `async-outbox-bullmq.spec.ts` and `grounded-rag-bullmq.spec.ts` by re-fetching the job after observing terminal Redis state, and expanded offline and live PostgreSQL/BullMQ regression coverage confirming zero provider calls for tampered data.
+- **Grounded Answer Generation & Citation Verification (`packages/contracts`, `packages/workflow-core`, `apps/worker`, Milestone 3E-B.3A)**:
+  - Added opt-in `responseMode: 'grounded_rag_answer'` on `LlmNodeConfigSchema` (rejected on non-RAG shapes under `linear-v1`) and strict `GroundedLlmDraftSchema`, `GROUNDED_ANSWER_JSON_SCHEMA`, `GroundedCitationSchema`, `GroundedAnswerResultSchema`, and `GroundedLlmNodeOutputSchema` without database migrations or breaking legacy `LlmInvocationResultSchema`.
+  - Extended `GeminiLlmProvider` to forward official Interactions API `response_format: { type: 'text', mime_type: 'application/json', schema }` only when requested, while keeping trusted grounding instructions strictly separate from retrieved document content.
+  - Implemented `grounded-answer-verifier.ts` (`source-N` deterministic mapping from persisted `RAG` checkpoints, strict validation rejecting nonexistent/truncated/cross-workspace/fabricated/missing/contradictory citations and oversized/malformed JSON, deterministic ascending deduplication), empty-retrieval `INSUFFICIENT_EVIDENCE` short-circuit (`0` LLM calls), `GROUNDED_ANSWER_INVALID` sanitized terminal failure (`UnrecoverableError`), PostgreSQL `READY` workspace chunk ownership check, and consistent `RESPONSE_STORED`/`COMPLETED` recovery re-validation.
 - **RAG Targeted Correctness Fixes (`packages/workflow-core`, `apps/worker`, Milestone 3E-B.2.2)**:
   - Replaced substring matching for literal RAG queries in `validateWorkflowRuntimeCompatibility` with Unicode boundary-aware matching (`[\p{L}\p{M}\p{N}_]`, surrogate-pair safe), rejecting partial-word collisions like `"text"` inside `"Context:"` while preserving multi-segment contiguous text, punctuation, and Unicode queries.
   - Added non-breaking `transientNetwork` classification on `EmbeddingProviderError` (preserving document-ingestion retry behavior) and tightened `RagNodeExecutor` retry classification to retry only explicitly transient typed embedding errors and established Prisma/PostgreSQL/socket error codes, failing closed on unknown, permanent, domain, syntax, and programming errors.
