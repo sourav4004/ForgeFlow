@@ -11,9 +11,9 @@
 | Opt-in structured answers                        | Preserve plain-text workflows while supporting verifiable source identities. | Membership checks cannot establish semantic entailment.           |
 | Fake SDK clients for repeatable verification     | Exercise the real adapters and worker path without spending money.           | Real schema acceptance needs a separate authorized run.           |
 
-## Proposed direction
+## Research runtime
 
-Use a bounded TypeScript agent in the existing worker for Phase 4. The [proposal](docs/handover/AGENTIC_AI_ROADMAP.md) describes tool boundaries, durability and cancellation. LangGraph, MCP, a general DAG executor and additional visual authoring are outside the MVP. Hosting, evidence retention and evaluation thresholds remain open.
+A bounded TypeScript agent runs alongside the linear interpreter. A small read-only tool set and explicit PostgreSQL checkpoints let the worker account for each external request without another orchestration service. The [agent guide](docs/handover/AGENTIC_AI_ROADMAP.md) covers lease fencing, cancellation and replay. Hosting, evidence retention and quality thresholds remain open.
 
 ## Foundation decisions
 

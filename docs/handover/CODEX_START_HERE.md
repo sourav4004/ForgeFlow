@@ -1,6 +1,6 @@
 # Start here · ForgeFlow
 
-ForgeFlow is a research and knowledge assistant in development. Phase 3E delivers document ingestion, workspace vector search and a fixed grounded-answer workflow. Phase 4 proposes an agent that chooses how to investigate a question. The visual editor remains a supported way to inspect earlier workflows.
+ForgeFlow now opens research chat after sign-in. It supports adaptive document search, cited comparisons, cancellation and bounded conversation history. The Phase 3E linear workflow engine remains available.
 
 ## Establish the baseline
 
@@ -9,6 +9,6 @@ Run `git status --short --branch`, `git log -1 --oneline` and `git diff --stat`.
 1. Read the [README](../../README.md) and [product scope](PROJECT_HANDOVER.md).
 2. Trace an upload and answer using the [codebase guide](CODEBASE_GUIDE.md), [architecture](../../ARCHITECTURE.md) and [RAG details](AI_RAG_IMPLEMENTATION.md).
 3. Check [local setup](LOCAL_SETUP.md), [test boundaries](TESTING_AND_SECURITY.md) and [pending verification](PENDING_WORK.md) before running services.
-4. Use the [Phase 4 proposal](AGENTIC_AI_ROADMAP.md) for future planning. Earlier canvas, DAG and orchestration expansion plans are historical.
+4. Read the [agent guide](AGENTIC_AI_ROADMAP.md) for implementation, demo and evaluation details.
 
 The structured flow has automated coverage with fake providers and real local data services. Live Gemini structured generation remains unverified. Never infer authorization to spend money or modify shared services from a setup example.

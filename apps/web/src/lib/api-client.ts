@@ -1,4 +1,10 @@
 import type {
+  AgentPassageDto,
+  AgentRunDto,
+  AgentStepListDto,
+  ConversationDetailDto,
+  ConversationListDto,
+  CreateAgentRunRequestDto,
   AuthLogoutResponse,
   AuthTokenResponse,
   AuthUserDto,
@@ -521,6 +527,70 @@ export class FlowForgeApiClient {
     );
   }
 
+  public listConversations(workspaceId: string, signal: AbortSignal, cursor?: string) {
+    const params = buildQueryString({ limit: 30, cursor });
+    return this.request<ConversationListDto>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/conversations${params}`,
+      { method: 'GET', signal },
+    );
+  }
+
+  public getConversation(workspaceId: string, id: string, signal: AbortSignal, cursor?: string) {
+    const params = buildQueryString({ limit: 30, cursor });
+    return this.request<ConversationDetailDto>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/conversations/${encodeURIComponent(id)}${params}`,
+      { method: 'GET', signal },
+    );
+  }
+
+  public createAgentRun(
+    workspaceId: string,
+    key: string,
+    body: CreateAgentRunRequestDto,
+    signal: AbortSignal,
+  ) {
+    return this.request<AgentRunDto>(`/workspaces/${encodeURIComponent(workspaceId)}/agent-runs`, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': key },
+      body,
+      signal,
+    });
+  }
+
+  public getAgentRun(workspaceId: string, id: string, signal: AbortSignal) {
+    return this.request<AgentRunDto>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/agent-runs/${encodeURIComponent(id)}`,
+      { method: 'GET', signal },
+    );
+  }
+
+  public listAgentSteps(workspaceId: string, id: string, signal: AbortSignal) {
+    // At most 7 decision turns, 6 tool actions and one final response.
+    return this.request<AgentStepListDto>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/agent-runs/${encodeURIComponent(id)}/steps?limit=100`,
+      { method: 'GET', signal },
+    );
+  }
+
+  public cancelAgentRun(workspaceId: string, id: string, signal: AbortSignal) {
+    return this.request<AgentRunDto>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/agent-runs/${encodeURIComponent(id)}/cancel`,
+      { method: 'POST', signal },
+    );
+  }
+
+  public getAgentPassage(
+    workspaceId: string,
+    runId: string,
+    sourceId: string,
+    signal: AbortSignal,
+  ) {
+    return this.request<AgentPassageDto>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/agent-runs/${encodeURIComponent(runId)}/sources/${encodeURIComponent(sourceId)}`,
+      { method: 'GET', signal },
+    );
+  }
+
   private async request<TOutput>(path: string, options: RequestOptions): Promise<TOutput> {
     const authMode = options.authMode ?? 'bearer';
 
@@ -561,7 +631,7 @@ export class FlowForgeApiClient {
       Accept: 'application/json',
       ...(options.body !== undefined && !isFormData ? { 'Content-Type': 'application/json' } : {}),
       ...(options.headers ?? {}),
-      ...(options.authMode === 'bearer' && this.accessToken
+      ...((options.authMode ?? 'bearer') === 'bearer' && this.accessToken
         ? { Authorization: `Bearer ${this.accessToken}` }
         : {}),
     };

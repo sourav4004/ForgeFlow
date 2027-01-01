@@ -23,6 +23,10 @@ Use the package `.env.example` files as a key reference. Supply actual values th
 
 Choose an absolute storage directory outside the repository, accessible to both API and worker. Use private permissions. Keep model credentials out of API and web shells.
 
+## Offline research
+
+Set `$env:FLOWFORGE_AGENT_MODE="demo"` in both nonproduction API and worker shells before starting processes. Leave model credentials unset. Use separate storage and data services for the demo. See the [two-paper walkthrough](AGENTIC_AI_ROADMAP.md#demonstrate-the-assistant-without-paid-calls).
+
 ## Build and start
 
 Inspect the migration target first. Deploy the checked-in migrations only to the intended project database.

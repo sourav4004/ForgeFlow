@@ -181,6 +181,9 @@ export function loadAndValidateWorkerConfig(env: NodeJS.ProcessEnv = process.env
       `Invalid FLOWFORGE_INGESTION_QUEUE_NAME '${ingestionQueueName}'. Expected 1..100 characters matching [A-Za-z0-9._-].`,
     );
   }
+  if (ingestionQueueName === queueName + '-research') {
+    throw new WorkerConfigError('Ingestion and agent queue names must be distinct.');
+  }
   if (queueName === ingestionQueueName) {
     throw new WorkerConfigError(
       `FLOWFORGE_QUEUE_NAME and FLOWFORGE_INGESTION_QUEUE_NAME must not resolve to the same BullMQ queue ('${queueName}').`,

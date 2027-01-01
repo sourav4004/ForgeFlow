@@ -113,6 +113,32 @@ function jsonResponse(status: number, body: unknown): Response {
   });
 }
 
+it('authenticates document upload, library and detail reads with the current access token', async () => {
+  const fetchImpl = vi.fn<FetchLike>(async (input, init) => {
+    if (String(input).endsWith('/auth/refresh')) {
+      return jsonResponse(200, {
+        accessToken: 'test-access',
+        tokenType: 'Bearer',
+        expiresInSeconds: 900,
+        user: USER_FIXTURE,
+      });
+    }
+    if (new Headers(init?.headers).get('Authorization') !== 'Bearer test-access') {
+      return jsonResponse(401, { message: 'Authentication required' });
+    }
+    if (init?.method === 'POST')
+      return jsonResponse(202, { document: makeDoc(), outboxEventId: 'outbox' });
+    if (String(input).endsWith('/documents'))
+      return jsonResponse(200, { items: [makeDoc()], nextCursor: null, hasMore: false });
+    return jsonResponse(200, makeDoc());
+  });
+  const client = new FlowForgeApiClient({ fetchImpl });
+  const upload = await client.uploadDocument('ws-a', new File(['paper'], 'paper.md'));
+  const library = await client.listDocuments('ws-a');
+  const document = await client.getDocument('ws-a', upload.document.id);
+  expect(library.items).toContainEqual(document);
+});
+
 function renderWithProviders(client: FlowForgeApiClient) {
   return render(
     <AuthProvider client={client}>

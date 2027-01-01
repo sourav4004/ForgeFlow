@@ -4,8 +4,9 @@ import { WorkspaceProvider } from '../lib/workspace-context';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'FlowForge AI',
-  description: 'Visual workflow orchestration platform for reliable AI automation.',
+  title: 'ForgeFlow · Research assistant',
+  description:
+    'Ask questions across your workspace documents and inspect the passages behind each answer.',
 };
 
 export default function RootLayout({

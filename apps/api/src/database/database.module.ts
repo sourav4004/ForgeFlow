@@ -1,5 +1,6 @@
 import { Global, Module, type Provider } from '@nestjs/common';
 import {
+  AgentRepository,
   AuthRepository,
   DocumentRepository,
   ExecutionEventRepository,
@@ -26,6 +27,7 @@ function createRepositoryProvider<TRepository>(
 @Module({
   providers: [
     PrismaService,
+    createRepositoryProvider(AgentRepository),
     createRepositoryProvider(AuthRepository),
     createRepositoryProvider(WorkspaceRepository),
     createRepositoryProvider(WorkflowRepository),
@@ -37,6 +39,7 @@ function createRepositoryProvider<TRepository>(
   ],
   exports: [
     PrismaService,
+    AgentRepository,
     AuthRepository,
     WorkspaceRepository,
     WorkflowRepository,

@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   DEFAULT_MAX_DOCUMENT_BYTES,
@@ -305,10 +306,14 @@ function WorkspaceDocumentsView({
           <h1 className="ff-page-title">Documents</h1>
           <p className="ff-page-subtitle">
             Workspace <strong style={{ color: 'var(--ff-text)' }}>{workspace.name}</strong> &bull;{' '}
-            <StatusBadge label={workspace.role} /> &bull; Private ingestion &amp; pgvector index
+            <StatusBadge label={workspace.role} /> &bull; Ask questions once your documents are
+            ready.
           </p>
         </div>
 
+        <Link href="/app/research" className="ff-btn ff-btn-primary">
+          Open research assistant
+        </Link>
         <button
           type="button"
           className="ff-btn ff-btn-sm"
@@ -432,7 +437,13 @@ function WorkspaceDocumentsView({
                         {doc.originalFilename}
                       </div>
                       {doc.status === 'FAILED' && doc.failureMessage ? (
-                        <div style={{ fontSize: '0.76rem', color: '#f87171', marginTop: '0.2rem' }}>
+                        <div
+                          style={{
+                            fontSize: '0.76rem',
+                            color: 'var(--ff-danger)',
+                            marginTop: '0.2rem',
+                          }}
+                        >
                           {doc.failureCode ? `[${doc.failureCode}] ` : ''}
                           {doc.failureMessage}
                         </div>

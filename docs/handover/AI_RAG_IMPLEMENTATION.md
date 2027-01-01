@@ -1,5 +1,7 @@
 # Retrieval and grounded answers
 
+The [research agent](AGENTIC_AI_ROADMAP.md#evidence-and-publication) uses the same scoped retrieval and grounded verifier with a per-run registry. It can issue multiple searches and requires all selected papers to be represented in a comparison. The fixed RAG workflow below remains available.
+
 ## Ingestion
 
 The authenticated documents endpoint accepts PDF, UTF-8 text and Markdown. Default limits are 10 MiB and 200 PDF pages. The worker uses `unpdf` for text extraction and deterministic page-aware chunking with a default 2,000-character maximum and 200-character overlap. It persists content hashes, offsets, document identity, chunk index and available page metadata.

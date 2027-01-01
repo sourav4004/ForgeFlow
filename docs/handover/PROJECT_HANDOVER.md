@@ -6,10 +6,10 @@ A researcher or engineering student has a private collection of papers. They wan
 
 ## Current demonstration
 
-Upload a text-based PDF or Markdown document in the workspace console. Follow its ingestion status. A developer can publish the supported retrieval graph through the API, supply a question and inspect the structured answer and provenance in the execution output. For a repeatable offline demonstration use the [fake-provider check](TESTING_AND_SECURITY.md) with disposable services.
+Follow the [two-paper demo](AGENTIC_AI_ROADMAP.md#demonstrate-the-assistant-without-paid-calls). Select two READY papers, compare methods and disagreements, inspect citations and ask a follow-up.
 
-The current path executes a fixed series of nodes. The key engineering property is that a generated citation must resolve to an actual passage included in the run, even after recovery. A human still needs to assess whether the passage supports the claim.
+A citation must resolve to an actual passage included in that run, even after recovery. A reader still needs to assess whether the passage supports the claim.
 
 ## Product direction
 
-The next demonstration should compare two papers from one question. The agent will choose read-only tools, gather evidence, decide when to stop and show the work in a concise timeline. The [development plan](../../DEVELOPMENT_PLAN.md) defines scope and the [proposal](AGENTIC_AI_ROADMAP.md) defines acceptance. Avoid extending the general-purpose workflow editor to deliver this interaction.
+Prioritize measured retrieval and answer quality. The [development plan](../../DEVELOPMENT_PLAN.md) preserves existing workflows and keeps research chat central.

@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ThrottlerModule } from '@nestjs/throttler';
+import { AgentModule } from './agent/agent.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { ApiConfigService } from './config/api-config.js';
 import { ApiConfigModule } from './config/api-config.module.js';
@@ -32,6 +33,7 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
     WorkflowsModule,
     ExecutionsModule,
     DocumentsModule,
+    AgentModule,
   ],
 })
 export class AppModule {}

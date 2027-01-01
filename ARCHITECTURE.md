@@ -1,6 +1,38 @@
 # ForgeFlow architecture
 
-## Phase 3E runtime
+## Research assistant
+
+The [agent guide](docs/handover/AGENTIC_AI_ROADMAP.md) describes the tool loop, migration, public API and recovery rules. The API owns admission, selection and cancellation. The worker owns the model, tool dispatch and evidence verification.
+
+```mermaid
+sequenceDiagram
+    participant UI as Chat
+    participant API as NestJS
+    participant DB as PostgreSQL
+    participant W as Worker
+    participant P as Provider
+    UI->>API: Question, selected documents, idempotency key
+    API->>DB: Commit message, run and outbox
+    API-->>UI: 202 with run ID
+    DB-->>W: Outbox via BullMQ
+    W->>DB: Claim renewable lease
+    loop While funded and active
+        W->>DB: Reserve budget and mark dispatch
+        W->>P: Ask for one decision
+        P-->>W: Tool or finish
+        W->>DB: Persist response before applying it
+        W->>DB: Run scoped reads and record evidence
+    end
+    opt Sufficient evidence and budget
+        W->>P: Generate using verified sources
+        P-->>W: Structured draft
+        W->>DB: Store draft and recheck citations
+    end
+    W->>DB: Publish answer or abstention while owner
+    UI->>API: Poll activity and request cited passage
+```
+
+## Phase 3E workflow runtime
 
 The application has three processes and three shared packages. The API owns HTTP authentication and admission. The worker owns extraction, embeddings and model calls. PostgreSQL is authoritative for state and evidence.
 
@@ -60,6 +92,6 @@ At-least-once delivery allows duplicate jobs. No exactly-once guarantee extends 
 
 The checked-in development Compose configuration supplies PostgreSQL and Redis. API and worker must see the same private document root. Use trusted origins and secure cookies for production. Gemini keys belong only in the worker environment. Public deployment still needs operational validation, retention controls and spending limits.
 
-## Proposed evolution
+## Background
 
-The [agent MVP](docs/handover/AGENTIC_AI_ROADMAP.md) will reuse upload, retrieval, verification and delivery mechanisms. The decision loop, conversation records and timeline are proposals. The original [architecture decisions](docs/adr/) document the engineering foundation.
+The original [architecture decisions](docs/adr/) document the engineering foundation.

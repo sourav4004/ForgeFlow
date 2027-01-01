@@ -92,14 +92,14 @@ export default function OverviewDashboardPage() {
           <div>
             <h1 className="ff-page-title">Workspace Overview</h1>
             <p className="ff-page-subtitle">
-              Create your first workspace to author workflows and run executions.
+              Create a workspace for your documents, research conversations and workflows.
             </p>
           </div>
         </div>
 
         <EmptyState
           title="No workspaces found for this account"
-          description="Workspaces isolate workflow definitions, published immutable versions, and execution logs. Create your first workspace below."
+          description="Create your first workspace below, then upload documents and start a conversation."
         />
 
         <div className="ff-card" style={{ maxWidth: '520px' }}>
@@ -142,7 +142,10 @@ export default function OverviewDashboardPage() {
         </div>
 
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <Link href="/app/workflows" className="ff-btn ff-btn-primary">
+          <Link href="/app/research" className="ff-btn ff-btn-primary">
+            Open research assistant
+          </Link>
+          <Link href="/app/workflows" className="ff-btn">
             {canMutate ? 'Manage & Create Workflows' : 'Browse Workflows'}
           </Link>
           <Link href="/app/executions" className="ff-btn">

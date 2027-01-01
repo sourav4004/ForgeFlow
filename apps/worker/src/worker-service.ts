@@ -1,3 +1,7 @@
+import { readAgentMode } from '@flowforge/contracts';
+import { AgentDelivery } from './agent/delivery.js';
+import { AgentRunner } from './agent/runner.js';
+import { DemoAgentProvider, DemoEmbeddingProvider, GeminiAgentProvider } from './agent/provider.js';
 import {
   createPrismaClient,
   DocumentRepository,
@@ -58,6 +62,7 @@ export function createStructuredWorkerLogger(): RuntimeLogger {
  * - Bounded expired `RUNNING` lease recovery sweep for crash resilience
  */
 export class FlowForgeWorkerService {
+  private readonly agent: AgentDelivery;
   private readonly prisma: PrismaClient;
   private readonly queue: Queue;
   private readonly ingestionQueue: Queue;
@@ -91,19 +96,34 @@ export class FlowForgeWorkerService {
     const llmInvocationRepo = new LlmInvocationRepository(this.prisma);
     const retrievalRepo = new DocumentRetrievalRepository(this.prisma);
     const outboxRepo = new OutboxDeliveryRepository(this.prisma);
-    const llmProvider = config.llm
-      ? new GeminiLlmProvider({
-          apiKey: config.llm.apiKey,
-          model: config.llm.model,
-        })
-      : null;
-    const embeddingProvider = config.embedding
-      ? new GeminiEmbeddingProvider({
-          apiKey: config.embedding.apiKey,
-          model: config.embedding.model,
-          dimensions: config.embedding.dimensions,
-        })
-      : null;
+    const demo = readAgentMode(process.env) === 'demo';
+    const llmProvider =
+      !demo && config.llm
+        ? new GeminiLlmProvider({
+            apiKey: config.llm.apiKey,
+            model: config.llm.model,
+          })
+        : null;
+    const embeddingProvider = demo
+      ? new DemoEmbeddingProvider()
+      : config.embedding
+        ? new GeminiEmbeddingProvider({
+            apiKey: config.embedding.apiKey,
+            model: config.embedding.model,
+            dimensions: config.embedding.dimensions,
+          })
+        : null;
+    const agentProvider = demo
+      ? new DemoAgentProvider()
+      : config.llm
+        ? new GeminiAgentProvider({ apiKey: config.llm.apiKey, model: config.llm.model })
+        : null;
+    this.agent = new AgentDelivery(
+      this.prisma,
+      config,
+      new AgentRunner(this.prisma, config.workerId, agentProvider, embeddingProvider),
+      logger,
+    );
     const documentStorage = config.storageRoot
       ? new LocalPrivateDocumentStorage(config.storageRoot)
       : null;
@@ -188,6 +208,7 @@ export class FlowForgeWorkerService {
     await this.ingestionConsumer.waitUntilReady();
 
     this.running = true;
+    await this.agent.start();
     this.relay.start();
     this.ingestionRelay.start();
     this.scheduleNextSweep(this.config.executionSweepIntervalMs);
@@ -221,6 +242,7 @@ export class FlowForgeWorkerService {
       this.sweepTimer = null;
     }
 
+    await this.agent.stop();
     await this.relay.stop();
     await this.ingestionRelay.stop();
     if (this.inflightSweep !== null) {

@@ -437,3 +437,4 @@ export type {
   RotateRefreshSessionInput,
   RotateRefreshSessionResult,
 } from './auth/auth-types.js';
+export { AgentRepository } from './repositories/agent.repository.js';

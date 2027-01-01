@@ -11,6 +11,12 @@ This is a development checkpoint. See the [current scope](README.md) and [roadma
 
 ## [Unreleased]
 
+### Research assistant
+
+- Added private conversations, bounded Gemini tool calling, recoverable agent runs and verified source inspection.
+- Added the research UI, a nonproduction demo mode and a 20-question synthetic evaluation.
+- Fixed authorization on document library requests. Apply the additive research migration before starting the updated services.
+
 ### Phase 3E checkpoint
 
 - Added a separate opt-in grounded verification command with a fake SDK mode, a unique synthetic fact, a missing fact and an empty second workspace. The check validates persisted citations, bounds calls and cleans up its own data.

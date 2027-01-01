@@ -8,6 +8,7 @@ import { useWorkspace } from '../lib/workspace-context';
 import { LoadingState, StatusBadge } from './ui';
 
 const NAV_ITEMS = [
+  { href: '/app/research', label: 'Research assistant', matchExact: true },
   { href: '/app', label: 'Overview', matchExact: true },
   { href: '/app/workflows', label: 'Workflows', matchExact: false },
   { href: '/app/documents', label: 'Documents', matchExact: false },
@@ -59,6 +60,9 @@ export function AppShell({ children }: { readonly children: ReactNode }) {
     );
   }
 
+  // Research has its own conversation sidebar within the same authentication boundary.
+  if (pathname === '/app/research') return children;
+
   const handleLogout = async () => {
     setLoggingOut(true);
     try {
@@ -70,7 +74,7 @@ export function AppShell({ children }: { readonly children: ReactNode }) {
   };
 
   return (
-    <div className="ff-shell">
+    <div className={pathname === '/app/documents' ? 'ff-shell ff-library' : 'ff-shell'}>
       {mobileNavOpen ? (
         <div
           className="ff-mobile-backdrop"
@@ -85,8 +89,8 @@ export function AppShell({ children }: { readonly children: ReactNode }) {
             FF
           </div>
           <div>
-            <span className="ff-brand-title">FlowForge AI</span>
-            <span className="ff-brand-subtitle">Workflow Orchestration</span>
+            <span className="ff-brand-title">ForgeFlow</span>
+            <span className="ff-brand-subtitle">Workspace console</span>
           </div>
         </div>
 
@@ -162,7 +166,7 @@ export function AppShell({ children }: { readonly children: ReactNode }) {
               id="active-workspace-select"
               aria-label="Active workspace"
               className="ff-select"
-              style={{ width: 'auto', minWidth: '185px', maxWidth: '280px' }}
+              style={{ width: 'auto', minWidth: 0, maxWidth: '280px' }}
               value={selectedWorkspaceId ?? ''}
               disabled={workspacesLoading || workspaces.length === 0}
               onChange={(e) => selectWorkspace(e.target.value)}

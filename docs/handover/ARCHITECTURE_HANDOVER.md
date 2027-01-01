@@ -7,6 +7,7 @@ Read the [runtime architecture](../../ARCHITECTURE.md) for control flow and [Pri
 | Aggregate | Durable state                                           | Boundary                                                                                       |
 | --------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | Identity  | User, AuthSession, Workspace, WorkspaceMember           | Derive the actor from authentication and verify membership for the selected workspace.         |
+| Research  | Conversation, Message, AgentRun, AgentStep              | Scope every operation to the owner and workspace. Protect private steps and fence publication. |
 | Knowledge | Document, DocumentChunk                                 | Private file bytes live outside the database. Chunks and vectors share the document workspace. |
 | Design    | Workflow, WorkflowVersion                               | Publish a snapshot before execution. Keep versions immutable.                                  |
 | Execution | Execution, NodeExecution, ExecutionEvent, LlmInvocation | Use leases, checkpoints, invocation state and pinned inputs when resuming.                     |
@@ -16,7 +17,7 @@ The schema also contains ApprovalRequest. Its presence does not imply a general-
 
 ## HTTP surface
 
-Routes share `/api/v1`. Controllers and DTOs are authoritative for permission and validation details.
+Routes share `/api/v1`. Controllers and DTOs are authoritative for permission and validation details. The [research API inventory](AGENTIC_AI_ROADMAP.md#http-api) supplements these existing routes.
 
 | Method  | Path                                                                 |
 | ------- | -------------------------------------------------------------------- |
@@ -48,4 +49,4 @@ Routes share `/api/v1`. Controllers and DTOs are authoritative for permission an
 
 ## Console
 
-The Next.js app provides registration and login plus workspace, document, workflow and execution pages under `/app`. Status views use polling. The proposed chat interface will consume agent-specific endpoints once implemented.
+The primary Next.js route is `/app/research`. It uses the [eight research endpoints](AGENTIC_AI_ROADMAP.md#http-api) for private conversations, agent admission, bounded polling, cancellation and passage inspection. Existing workspace, upload and workflow routes remain available.

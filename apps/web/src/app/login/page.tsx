@@ -13,7 +13,7 @@ function LoginFormContent() {
   const searchParams = useSearchParams();
   const { status, signIn } = useAuth();
 
-  const nextPath = normalizeSafeRedirectPath(searchParams?.get('next'), '/app');
+  const nextPath = normalizeSafeRedirectPath(searchParams?.get('next'), '/app/research');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -63,13 +63,13 @@ function LoginFormContent() {
       <div className="ff-auth-card">
         <div>
           <Link href="/" style={{ fontSize: '0.8rem', color: 'var(--ff-accent-text)' }}>
-            &larr; FlowForge AI
+            &larr; ForgeFlow
           </Link>
           <h1 className="ff-page-title" style={{ marginTop: '0.5rem' }}>
-            Sign in to FlowForge
+            Sign in to ForgeFlow
           </h1>
           <p className="ff-page-subtitle">
-            Access your workspaces, workflow definitions, and execution logs.
+            Continue your research and revisit saved conversations.
           </p>
         </div>
 

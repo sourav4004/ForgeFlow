@@ -1,5 +1,9 @@
 # ForgeFlow engineering log
 
+## Phase 4 research assistant
+
+Built the [bounded agent](docs/handover/AGENTIC_AI_ROADMAP.md) on the Phase 3E verifier. Recovery tests cover a stored final draft following a token stop. Evidence selection keeps one passage per document before trimming. Browser checks exercise real login state, uploads, research, citation inspection, refresh, mobile layout and cancellation in demo mode. Live provider verification remains pending.
+
 ## Phase 3E checkpoint · 2026-12-31
 
 A separate opt-in script now exercises the upload, ingestion, retrieval and grounded-answer path. The fake-provider run used real HTTP endpoints, direct worker processing and an isolated PostgreSQL instance. It verified the expected fact, source metadata, abstention, cross-workspace isolation, persisted responses and cleanup. A failed SDK dispatch blocks additional calls in the same check.

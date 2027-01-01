@@ -1,5 +1,11 @@
 # Verification and security
 
+## Agent checks
+
+The Phase 4 offline run passed 1,228 tests across 71 files. The disposable suites passed 90 database, 50 worker and 22 API cases with eight migrations. The 20 synthetic questions achieved full expected document coverage and 21 verified citations. All in-scope papers are relevant for each answerable case, so these retrieval scores provide little information about ranking.
+
+Run the [fixture evaluation](AGENTIC_AI_ROADMAP.md#reproduce-evaluation) on an empty migrated instance before starting services. Use deterministic demo mode for browser tests. Automated tests cover Gemini request envelopes with injected clients. Live mode requires independent spending approval.
+
 ## Offline gates
 
 Use the [README commands](../../README.md#verification). Run test typechecks for contracts, workflow-core, database, API, worker and web. Standard CI tests the safety guards with synthetic inputs. It never invokes a live grounded run.

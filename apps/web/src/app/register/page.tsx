@@ -63,13 +63,13 @@ export default function RegisterPage() {
       <div className="ff-auth-card">
         <div>
           <Link href="/" style={{ fontSize: '0.8rem', color: 'var(--ff-accent-text)' }}>
-            &larr; FlowForge AI
+            &larr; ForgeFlow
           </Link>
           <h1 className="ff-page-title" style={{ marginTop: '0.5rem' }}>
             Create your account
           </h1>
           <p className="ff-page-subtitle">
-            Register an identity to create workspaces and orchestrate workflows.
+            Create a workspace for your papers and research questions.
           </p>
         </div>
 

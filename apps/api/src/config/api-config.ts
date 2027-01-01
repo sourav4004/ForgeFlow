@@ -1,5 +1,12 @@
 import { Injectable } from '@nestjs/common';
-import { DEFAULT_MAX_DOCUMENT_BYTES, DEFAULT_MAX_PDF_PAGES } from '@flowforge/contracts';
+import {
+  readAgentMode,
+  readAgentLimits,
+  type AgentLimits,
+  type AgentMode,
+  DEFAULT_MAX_DOCUMENT_BYTES,
+  DEFAULT_MAX_PDF_PAGES,
+} from '@flowforge/contracts';
 import { DocumentStorageError, validateStorageRootPath } from '@flowforge/database';
 import { z } from 'zod';
 
@@ -41,6 +48,7 @@ export interface ApiConfig {
   readonly storageRoot: string | null;
   readonly documentMaxBytes: number;
   readonly documentMaxPdfPages: number;
+  readonly agent: { readonly limits: AgentLimits; readonly mode: AgentMode };
 }
 
 const NodeEnvSchema = z.enum(['development', 'test', 'production']).default('development');
@@ -302,6 +310,10 @@ export function loadAndValidateApiConfig(env: NodeJS.ProcessEnv = process.env): 
     storageRoot,
     documentMaxBytes,
     documentMaxPdfPages,
+    agent: Object.freeze({
+      mode: readAgentMode({ FLOWFORGE_AGENT_MODE: env.FLOWFORGE_AGENT_MODE, NODE_ENV: nodeEnv }),
+      limits: Object.freeze(readAgentLimits(env)),
+    }),
   });
 }
 

@@ -25,6 +25,8 @@
     "test": "pnpm run build && pnpm run typecheck:test && vitest run",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "test:live-llm": "node scripts/verify-live-llm-e2e.mjs",
+    "eval:agent": "node scripts/evaluate-agent.mjs --demo",
+    "test:live-agent": "node scripts/evaluate-agent.mjs --live",
     "test:live-grounded": "node scripts/verify-live-grounded-rag-e2e.mjs",
     "test:live-rag": "node scripts/verify-live-rag-e2e.mjs",
     "test:watch": "vitest"

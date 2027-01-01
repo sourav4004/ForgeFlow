@@ -72,3 +72,4 @@ export type {
   LlmInvocation,
   Document,
 };
+export type { Conversation, Message, AgentRun, AgentStep } from './generated/client/client.js';

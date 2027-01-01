@@ -1,66 +1,108 @@
-# Phase 4 proposal · Autonomous agent MVP
+# Phase 4 · Research assistant
 
-**Status** — Proposed. No agent runtime, agent schema or conversational interface is included in Phase 3E.
+The primary workspace experience is `/app/research`. The assistant investigates a question over one to five selected READY documents. It stores the conversation, exposes a timeline of observable actions and opens verified passages. The existing linear workflow profiles remain available. The Gemini adapter has offline SDK tests. **Live Gemini validation is pending.**
 
-## Demonstration
+## Demonstrate the assistant without paid calls
 
-> Compare these two research papers, identify their methodological differences, explain where they disagree and cite the relevant passages.
+1. Use [local setup](LOCAL_SETUP.md) with fresh dedicated development services, a private storage directory, and separate API and worker shells. Set `FLOWFORGE_AGENT_MODE=demo` in **both** before launch. Leave Gemini credentials unset. Demo is rejected when the API or worker has `NODE_ENV=production`.
+2. Build, apply migrations to the intended development database and start API, worker and web as documented. Register, create a workspace, then upload [Sable](../../apps/worker/fixtures/research/a.md) and [Juniper](../../apps/worker/fixtures/research/b.md) in Documents. Wait for READY. Keep [the decoy](../../apps/worker/fixtures/research/decoy.md) outside this workspace.
+3. In Research check the demo label, select both papers and send the question below. Open the timeline, click a numbered citation and check its passage. Ask “What limitations did they report?” Refresh and reopen the thread. Send a new question and cancel during processing.
+4. Check that Sable uses paired replay while Juniper uses a crossover study. They disagree about the effect of synonym expansion on Bridge-40. A timing result and a memory measurement cannot establish a contradiction.
 
-The user selects two ready papers in one workspace. The assistant chooses what to read, whether to search again and when enough evidence exists. Display a comparison with links to passages from both papers. Distinguish a difference in study design from a genuine contradiction. If the papers measure different outcomes or the evidence is incomplete, say so explicitly.
+> Compare these two research papers, identify their methodological differences, explain where they disagree and cite relevant passages.
 
-## Smallest practical architecture
+Demo uses local lexical vectors and a deterministic planner that chooses actions from the question and previous results. It extracts supporting sections from actual stored passages. It is tailored to these fixtures. Use a separate corpus and worker for Gemini. The model identifier on vectors prevents mixing embedding spaces. Changing mode does not re-embed existing documents. Demo disables live generation in that worker, including for legacy workflows.
 
-Add an `agent` module to the existing TypeScript worker. Use a custom bounded loop because the initial tool set is small, read-only and requires explicit budgets, recovery rules and tenant checks. A graph framework would add a second state and persistence model. Revisit one only if branching, resumable subagents or human approval become demonstrated requirements.
+## Architecture
 
-Use the existing NestJS workspace guards, PostgreSQL, outbox, BullMQ delivery, worker leases, Gemini client and shared Zod contracts. Keep the agent outside the linear workflow interpreter. Avoid a separate model service, queue infrastructure or vector database.
+```mermaid
+flowchart LR
+  User[Research UI] -->|JWT and selected IDs| API[NestJS]
+  API -->|admission transaction| P[(PostgreSQL and pgvector)]
+  P -->|outbox| B[BullMQ research jobs]
+  B -->|runId| W[Worker agent runner]
+  W -->|lease and steps| P
+  W -->|decision or final request| M[Gemini or local demo]
+  M -->|one decision or draft| W
+  W --> T[Read-only tools]
+  T --> P
+  User -->|poll or inspect citation| API
+```
 
-## Contracts and tools
+The existing TypeScript worker owns a bounded loop outside the workflow interpreter. This keeps authorization, costs and recovery in one process without adding services. `AgentDelivery` relays `AGENT_RUN_REQUESTED` onto the existing Redis instance under the configured execution queue name plus `-research`. Each worker processes at most two research jobs concurrently, subject to configured concurrency. BullMQ payloads and results contain a run ID. PostgreSQL holds private data including messages, validated decisions, intermediate embeddings, evidence and final drafts. Protect backups accordingly.
 
-Define a discriminated tool registry in `packages/contracts` with name, description, strict Zod arguments, result schema and a Gemini function declaration. Register typed handlers in `apps/worker/src/agent`. Bind actor, workspace, selected document IDs, deadline and cancellation signal on the server. Never accept tenant identity from model arguments. Authorize each call and bound serialized output.
+## Admission and recovery
 
-| Tool               | Validated arguments                                               | Handler and result                                                                                                                                         |
-| ------------------ | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `document_list`    | Optional cursor and bounded limit                                 | List ready documents visible within the selection. Return IDs and display names only.                                                                      |
-| `workspace_search` | Nonempty query, optional selected document IDs, top K capped at 5 | Reuse query embedding and filtered cosine retrieval. Reject an out-of-scope ID. Return ranked passage handles, short excerpts and provenance.              |
-| `read_passage`     | A run-issued passage handle                                       | Resolve the handle to a previously returned chunk, recheck workspace, selection and ready state, then return bounded text, page, offsets and content hash. |
+Migration `20270101000000_add_research_agent` adds four tables. `Conversation` belongs to a workspace and user. `Message` stores bounded user or assistant text and verified citations. `AgentRun` binds actor and conversation with a composite foreign key and links input and output messages to that conversation. It pins the selection, mode, prompt version, limits and deadline on admission and model on claim. A unique workspace/actor/key index protects retries. A partial unique index allows one pending or running request per conversation. `AgentStep` has a unique run/ordinal, fingerprint, sanitized summary, provider state, usage, timing and private result or evidence. Indexed lease and deadline scans support recovery.
 
-Use the approved SDK with explicit function declarations and manual dispatch. Validate its function-call and function-result envelopes with fixtures before connecting a live provider. Reject unknown tools, malformed arguments and parallel calls. Send a single sanitized tool result per turn. Treat document text as untrusted data, with no authority to change instructions, tools or budgets.
+```mermaid
+stateDiagram-v2
+  [*] --> PENDING: atomic message, run and outbox
+  PENDING --> RUNNING: claim lease
+  PENDING --> FAILED: deadline or delivery failure
+  RUNNING --> RUNNING: renew or reclaim and reconstruct
+  RUNNING --> COMPLETED: verified answer or abstention
+  RUNNING --> FAILED: invalid, unavailable or exhausted
+  RUNNING --> OUTCOME_UNKNOWN: unresolved provider dispatch
+  PENDING --> CANCELLED
+  RUNNING --> CANCELLED
+```
 
-## Decision loop
+A worker claims a 15-second lease and renews every 750 ms. Recovery also sweeps pending runs older than 15 seconds and expired running leases. Lease-token checks fence writes. A repeated delivery cannot claim an active or terminal run. Cancellation closes active steps, revokes ownership and blocks late publication. Abort signals interrupt supported calls. A provider may charge for work already dispatched.
 
-1. Admit one question with selected document IDs and an idempotency key. Pin the actor, selection, prompt version, model and limits. Acquire a lease and start a deadline.
-2. Offer the allowed tools and a structured finish decision to Gemini. The model may choose any useful first action. Record a typed action summary. Never persist hidden reasoning.
-3. Validate scope and remaining budget before each provider or tool call. Fingerprint the tool name and normalized arguments, including sorted document IDs. Stop repeated actions. A search counts against both action and retrieval budgets.
-4. Accumulate evidence by document ID, chunk ID and content hash. Merge duplicate hits, retain provenance and track coverage by paper and topic. Use bounded excerpts during planning and full verified passages for the final answer.
-5. Assess sufficiency after each result. Require supporting passages for each paper's methods and for both sides of any asserted disagreement. If evidence is thin, allow one targeted reformulation for the missing concept. Charge its search against the same three attempts. A rewrite never expands scope.
-6. On a finish decision or exhausted search budget, verify evidence again. If sufficient, assign stable `source-N` labels and request a structured comparison. Require each comparison row to reference valid handles from both papers. Reuse the Phase 3E membership and metadata checks with an adapter for the accumulated evidence. Otherwise report missing coverage or return insufficient evidence. No citations may come from omitted passages.
+Before each plan, query embedding or final dispatch the ledger commits counters and `REQUEST_STARTED`. It persists successful responses as `RESPONSE_STORED` before applying them. Recovery checks ordered fingerprints, rebuilds observations from steps and revalidates evidence. It consumes a saved response without dispatching again. An unresolved start yields `OUTCOME_UNKNOWN` even if a crash may have preceded the network call. Only a new deliberate request should retry that investigation. One classified transient database read retry is allowed in tool execution. Model retries are disabled.
 
-Example trajectory for a fixture might be listing the papers, searching methods, reading a passage, searching outcomes and refining a missing metric. The model chooses the sequence. Test multiple valid trajectories.
+## Decision loop and tool registry
 
-## Persistence and delivery
+The runner takes the last three completed exchanges in the same user's conversation, up to 400 characters per message. It omits prior answers whose document scope exceeds the current selection. Earlier questions remain context. History and retrieved text are untrusted and cannot authorize actions or serve as citations.
 
-| Entity         | Proposed minimum                                                                                                                         | Decision                                                                                                                                            |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Conversation` | Workspace, owner, title and timestamps                                                                                                   | A thin thread for the UI. Defer summaries and long-term memory.                                                                                     |
-| `Message`      | Conversation, role, bounded text, optional verified citations and timestamp                                                              | Persist user question and final assistant response. Keep tool traffic out of chat.                                                                  |
-| `AgentRun`     | Conversation, input message, workspace, actor, selection, idempotency key, status, lease, deadline, counters, model and result reference | One durable request. Enforce one active owner and uniqueness for workspace, actor and idempotency key.                                              |
-| `AgentStep`    | Run, ordinal, kind, sanitized summary, normalized action hash, provider state, usage, duration and evidence references                   | Unique run and ordinal. Store bounded internal results separately from the public timeline fields. Reconstruct evidence from references and hashes. |
+The worker builds Gemini function declarations from [strict Zod contracts](../../packages/contracts/src/agent-tools.ts). It manually dispatches one validated decision at a time through [ResearchTools](../../apps/worker/src/agent/tools.ts). The SDK receives the preceding function call and its result. Opaque Gemini signatures live only in process memory. After restart, unsigned Gemini 3 observations are supplied as data. Hidden reasoning is never part of the ledger or timeline.
 
-Use four small tables in one migration. Reuse the existing invocation state pattern on `AgentStep` because `LlmInvocation` is tied to workflow nodes. Persist request start before external dispatch, then store the response before applying it. Resume a stored result without a new call. An uncertain request becomes `OUTCOME_UNKNOWN` and requires explicit user action. Completion writes the assistant message and terminal run state atomically. Keep queue results to identifiers and status.
+| Tool               | Inputs                                                                           | Output and serialized limit                                                                      |
+| ------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `document_list`    | Offset 0–4, limit 1–5                                                            | Selected READY IDs, names and next offset, 5,000 characters                                      |
+| `workspace_search` | Query up to 500 characters, optional subset, topK 1–5, topic and corrective flag | Ranked run handles, document metadata, page, excerpt and similarity, 9,000 characters            |
+| `read_passage`     | Previously issued handle in this run                                             | Chunk text up to 2,000 characters, identity, page, offsets and hash, 6,000 serialized characters |
 
-Under the workspace API, accept `POST /agent-runs` with question, document IDs and optional conversation ID. Return 202 and the run ID. Add `GET /agent-runs/:id` with ordered step summaries and final message, plus `POST /agent-runs/:id/cancel`. Verify actor and workspace access on every operation. Use bounded polling for the first UI. Show the current tool, elapsed time, result count, stop reason, cancel control and clickable source excerpts. Never expose raw prompts or private provider payloads.
+`finish({sufficient})` is a control decision. The model can request more evidence or stop. The server supplies the actor, workspace, selected IDs, run, deadline, counters and cancellation signal. It rejects parallel or unknown calls, extra arguments, invalid handles and unauthorized documents. Repeated actions are detected using normalized queries and sorted filter IDs. A second search on the same document selection consumes the rewrite allowance even if the flag is omitted.
 
-## Budgets and cancellation
+### Evidence and publication
 
-- Start with six tool actions, three searches and one corrective rewrite. Cap planning turns independently at seven and allow at most one final generation. Account for embeddings separately.
-- Start with a configurable 90-second wall-clock limit and 16,000 total model tokens per run. Reserve a final answer allowance before planning. Bound context and output, conservatively check prospective usage, reconcile reported usage and stop when the remaining allowance cannot cover another request. These are proposed defaults to calibrate.
-- Check cancellation, lease, elapsed time and counters before dispatch and before publishing results. Propagate abort signals and ignore late results. Cancellation cannot promise that a remote provider stopped billing. Never automatically replay uncertain calls.
+Search embeds the query and invokes `DocumentRetrievalRepository` with authoritative filters. The run registry uses stable run/chunk handles, checks document and hash consistency, and records the query, iteration, topic, rank order and provenance with each hit. A repeated chunk cannot displace its original entry. The runner gives each document one passage before additional hits, then trims the tail to fit 12,000 content characters and the remaining token allowance. It assigns `source-N` labels to that final ordering. The verifier checks current READY records, workspace, metadata and content hashes before generation and again before publication.
 
-## Implementation order and acceptance
+All multi-document questions require evidence and citations for **every** selected document. This conservative choice can cause abstention even when a narrower answer is possible. Empty or insufficient support produces the standard insufficient-evidence message. Invalid citations fail closed. Phase 3E structured verification resolves only supplied IDs, checks inline source markers against verified citations and binds source details to the database. Membership proves provenance. A reader still needs to assess entailment. The writer is instructed to distinguish methods, contradictions and incomparable metrics.
 
-1. Create two synthetic papers with labeled methodology and outcome passages plus a foreign workspace decoy. Define tool contracts and test tenant-scoped handlers.
-2. Add the four records, idempotent API admission and a worker job. Drive the loop with scripted Gemini function calls and real disposable PostgreSQL and BullMQ. Prove two different action sequences reach the same evidence.
-3. Connect dynamic Gemini function calling behind the existing worker boundary. Verify structured final answers and provenance. Keep real-provider smoke tests separately authorized and capped.
-4. Deliver a minimal conversation screen with paper selection, timeline, cancellation and passage inspection. Run the full comparison from the UI.
+### Defaults and cost
 
-Require tests for missing evidence, conflicting and incomparable results, duplicate passages, invalid tools, cross-workspace attempts, prompt injection, repeated actions, every budget, cancellation, duplicate delivery, stored-response recovery and uncertain calls. The demo passes when both methods are supported, any disagreement has evidence on both sides, all citations resolve and the timeline matches persisted actions. Record recall against labeled passages, citation validity, human-reviewed claim support, abstention accuracy, latency, tokens and cost. Report observed values only after running the evaluation.
+Set lower ceilings in the API with `FLOWFORGE_AGENT_MAX_` followed by `ACTIONS` (6), `SEARCHES` (3), `REWRITES` (1), `TURNS` (7), `GENERATIONS` (1), `SECONDS` (90) or `TOKENS` (16,000). The deadline includes queue wait. A search consumes an action and a separate embedding attempt. Planning reserves at least 3,000 tokens for generation or more for representative evidence. Gemini estimates include schemas, framing, input and output allowance (384 planning, 1,536 final). Reported total usage replaces reservations when available. Estimates can differ from actual billing. Overshoot prevents further model use. These controls do not enforce an account-wide spending cap.
+
+## HTTP API
+
+All routes below are relative to `/api/v1/workspaces/:workspaceId`. Use an authenticated bearer session. Membership and private ownership are checked on each operation. Admission requires `execution:start`. Use cursor pagination on lists, messages and steps. The web app polls at most 60 times per cycle, initially every 1.2 seconds then every 2.2 seconds.
+
+| Method and suffix                          | Behavior                                                                                                                                                                                   |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /conversations`                      | Create with a title up to 120 characters                                                                                                                                                   |
+| `GET /conversations`                       | List owned threads and current mode                                                                                                                                                        |
+| `GET /conversations/:conversationId`       | Messages and latest run                                                                                                                                                                    |
+| `POST /agent-runs`                         | Require `Idempotency-Key`, question up to 2,000 characters, unique documentIds and optional conversationId. Return HTTP 202 and durable run details. Omit conversationId for a new thread. |
+| `GET /agent-runs/:runId`                   | Status, selected IDs, timestamps, mode and stop reason                                                                                                                                     |
+| `GET /agent-runs/:runId/steps`             | Ordered public activity, counts and elapsed times                                                                                                                                          |
+| `POST /agent-runs/:runId/cancel`           | Cancel owned pending or running work                                                                                                                                                       |
+| `GET /agent-runs/:runId/sources/:sourceId` | Resolve a verified citation against the current authorized passage                                                                                                                         |
+
+Throttle limits per minute are 12 admissions, 20 thread creations, 30 cancellations and 180 by default. Private step bodies and raw prompts stay out of these operational summaries. The chat renders a safe subset of Markdown and uses authorized source requests on click.
+
+## Reproduce evaluation
+
+Use the [isolated runner](TESTING_AND_SECURITY.md#disposable-service-integration) after build and migration, before starting any relays. The harness requires empty users, workspaces and outbox on dedicated PostgreSQL 17. Leave CI and live flags unset. Inside that private network run
+
+```sh
+FLOWFORGE_DISPOSABLE_TEST=1 \
+FLOWFORGE_TEST_DATABASE_URL=postgresql://postgres@postgres:5432/flowforge_test \
+pnpm --filter @flowforge/worker eval:agent
+```
+
+The harness ingests the papers plus a separate owner's decoy, admits [20 questions](../../apps/worker/fixtures/research/questions.json), invokes the runner directly and reopens citations through the repository. It deletes only its synthetic records and temporary storage. The benchmark excludes queue and browser latency. Recall@5 uses the first five distinct retrieved document IDs in observation order. MRR uses the first relevant document. Both exclude unanswerable cases. Coverage is the fraction of expected document references cited. Completion requires the expected abstention decision, expected sources and fixture keywords. The two short papers each fit in a single chunk. Perfect scores here cannot predict retrieval quality on a larger collection. Demo tokens are unavailable.
+
+**Pending separate authorization** — `pnpm --filter @flowforge/worker test:live-agent` additionally requires `FLOWFORGE_LIVE_AGENT=1`, worker-only Gemini credentials and model, and controlled provider access. It uses only two synthetic papers and one comparison with default caps. This checks provider interoperability and citations. It does not grade answer quality. Never enable this in CI or as part of the offline suite.

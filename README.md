@@ -1,17 +1,19 @@
 # ForgeFlow
 
-ForgeFlow is an AI research and knowledge assistant under development. Its first working capability is answering a question from documents in a private workspace. The worker retrieves passages, requests a structured answer and checks every cited source against the passages it supplied.
+ForgeFlow is a research assistant for private documents. Select papers, ask a question and inspect the passages behind a comparison. The worker chooses tools through Gemini function calling or uses a clearly labeled, deterministic demo provider.
 
-The next goal is a conversational assistant that can choose tools, compare papers, refine searches and explain gaps in the evidence. Today the retrieval and generation steps run in a predefined order.
+**Try the [two-paper demo](docs/handover/AGENTIC_AI_ROADMAP.md#demonstrate-the-assistant-without-paid-calls)**. Set `FLOWFORGE_AGENT_MODE=demo` in the API and worker before uploading documents in an isolated development workspace.
 
 ## What works today
+
+- Research in `/app/research` with a live activity timeline, cancellation, cited answers and bounded follow-ups. Reopen the conversation after refresh.
 
 - Register, sign in, create a workspace and upload PDF, Markdown or plain text through the web console. Track ingestion through `READY` or `FAILED`.
 - Extract text, chunk it deterministically, generate 768-dimensional Gemini embeddings and search workspace documents by vector similarity.
 - Publish and execute a supported linear workflow through the API. Opt into `grounded_rag_answer` to return an answer with document, chunk and page references. Empty retrieval produces an insufficient-evidence result without a generation request.
 - Inspect persisted execution status, checkpoints and events. Recovery checks stored evidence and model responses before reuse. An uncertain generation request requires an explicit decision to start again.
 
-The web console supports document and workflow management. Use the API or the [grounded verification example](apps/worker/scripts/verify-live-grounded-rag-e2e.mjs) for the full retrieval graph. The editor does not yet provide complete RAG authoring or a conversational citation viewer.
+For legacy workflows, use the API or the [grounded verification example](apps/worker/scripts/verify-live-grounded-rag-e2e.mjs) for a complete retrieval graph.
 
 ## How it fits together
 
@@ -24,7 +26,7 @@ The web console supports document and workflow management. Use the API or the [g
 | Redis 7 and BullMQ                   | Work delivery from a transactional outbox                                             |
 | Zod, pnpm workspaces and Turborepo   | Shared contracts, package boundaries and build orchestration                          |
 
-The API records work in PostgreSQL. A relay publishes identifiers to BullMQ. The worker reads the pinned workflow version and workspace-scoped evidence, then writes results to PostgreSQL. See [architecture](ARCHITECTURE.md) for recovery behavior.
+The API records work in PostgreSQL. An outbox relay publishes identifiers to BullMQ. The worker runs the research loop or a pinned linear workflow. See [architecture](ARCHITECTURE.md) for recovery behavior.
 
 ## Local development
 
@@ -63,10 +65,10 @@ pnpm run test
 
 Keep private files, environment values and model keys outside version control. Grant the worker only the access it needs. Retrieved text is untrusted. PostgreSQL contains sensitive prompts, passages and outputs, so restrict access to it and its backups.
 
-A valid citation identifies an included source. It cannot establish whether every claim follows from that source. Text extraction needs a readable text layer. There is no OCR, hybrid search, autonomous tool loop or conversation memory yet. Real Gemini structured grounded generation still needs separate verification. This is a development checkpoint with no production readiness or model quality claim.
+A verified citation identifies an included passage. It cannot establish whether every claim follows from that passage. The app requires a readable text layer. OCR, hybrid search and long-term memory are outside this checkpoint. Real Gemini function calling and structured generation still need separate verification.
 
 ## Roadmap
 
-[Phase 4](docs/handover/AGENTIC_AI_ROADMAP.md) proposes a bounded TypeScript agent in the existing worker, starting with a two-paper comparison and a visible tool timeline. Later work will evaluate retrieval and answer quality, then prioritize memory and search improvements using observed failures. The workflow engine remains supporting infrastructure.
+[Phase 4](docs/handover/AGENTIC_AI_ROADMAP.md) includes an offline evaluation with original synthetic papers. Next, validate model compatibility and measure claim support on a larger labeled collection before tuning retrieval.
 
 See the [development plan](DEVELOPMENT_PLAN.md), [technical decisions](TECHNICAL_DECISIONS.md), [changelog](CHANGELOG.md) and [developer handover](docs/handover/CODEX_START_HERE.md).

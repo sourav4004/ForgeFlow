@@ -76,6 +76,7 @@ model User {
   actionedApprovals ApprovalRequest[] @relation("ActionedApprovals")
   authSessions      AuthSession[]
   uploadedDocuments Document[]
+  conversations     Conversation[]
 }
 
 model AuthSession {
@@ -108,6 +109,7 @@ model Workspace {
   executions Execution[]
   documents  Document[]
   chunks     DocumentChunk[]
+  conversations Conversation[]
 }
 
 model WorkspaceMember {
@@ -348,4 +350,102 @@ model DocumentChunk {
 
   @@unique([documentId, chunkIndex])
   @@index([workspaceId, documentId])
+}
+
+model Conversation {
+  id          String     @id @default(uuid())
+  workspaceId String
+  ownerId     String
+  title       String
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  owner       User       @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  workspace   Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  messages    Message[]
+  runs        AgentRun[]
+
+  @@unique([id, workspaceId, ownerId])
+  @@index([workspaceId, ownerId, updatedAt, id])
+  @@index([ownerId])
+}
+
+model Message {
+  id             String       @id @default(uuid())
+  conversationId String
+  role           String
+  content        String
+  citations      Json?
+  createdAt      DateTime     @default(now())
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  inputRun       AgentRun?    @relation("InputMessage")
+  finalRun       AgentRun?    @relation("FinalMessage")
+
+  @@unique([id, conversationId])
+  @@index([conversationId, createdAt, id])
+}
+
+model AgentRun {
+  id             String       @id @default(uuid())
+  workspaceId    String
+  actorId        String
+  conversationId String
+  inputMessageId String
+  finalMessageId String?
+  documentIds    String[]
+  idempotencyKey String
+  createdConversation Boolean @default(false)
+  status         String       @default("PENDING")
+  model          String?
+  mode           String
+  promptVersion  String       @default("v1")
+  actions        Int          @default(0)
+  searches       Int          @default(0)
+  rewrites       Int          @default(0)
+  turns          Int          @default(0)
+  generations    Int          @default(0)
+  tokens         Int          @default(0)
+  embeddings     Int          @default(0)
+  deadline       DateTime
+  limits         Json
+  leaseOwner     String?
+  leaseToken     String?
+  leaseExpiresAt DateTime?
+  cancelledAt    DateTime?
+  stopReason     String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  completedAt    DateTime?
+  conversation   Conversation @relation(fields: [conversationId, workspaceId, actorId], references: [id, workspaceId, ownerId], onDelete: Cascade)
+  inputMessage   Message      @relation("InputMessage", fields: [inputMessageId, conversationId], references: [id, conversationId], onDelete: NoAction, onUpdate: NoAction)
+  finalMessage   Message?     @relation("FinalMessage", fields: [finalMessageId, conversationId], references: [id, conversationId], onDelete: NoAction, onUpdate: NoAction)
+  steps          AgentStep[]
+
+  @@unique([workspaceId, actorId, idempotencyKey])
+  @@unique([inputMessageId, conversationId])
+  @@unique([finalMessageId, conversationId])
+  @@index([conversationId, createdAt, id])
+  @@index([status, leaseExpiresAt])
+  @@index([status, deadline])
+}
+
+model AgentStep {
+  id            String   @id @default(uuid())
+  runId         String
+  ordinal       Int
+  kind          String
+  status        String   @default("RUNNING")
+  toolName      String?
+  summary       String
+  fingerprint   String?
+  providerState String?
+  result        Json?
+  evidence      Json?
+  tokens        Int      @default(0)
+  durationMs    Int?
+  resultCount   Int?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  run           AgentRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, ordinal])
 }
