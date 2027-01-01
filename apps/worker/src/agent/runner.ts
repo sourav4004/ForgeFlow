@@ -217,7 +217,7 @@ export class AgentRunner {
       if (fresh) {
         await log.assertActive();
         signal.throwIfAborted();
-        const { decision, tokens } = await provider.plan(plan, signal);
+        const { decision, tokens } = await provider.plan(plan, signal, run.deadline);
         await log.store(step, decision, tokens);
       }
       const action: AgentAction = parseDecision(step.result);
@@ -251,7 +251,9 @@ export class AgentRunner {
       if (action.name === 'workspace_search' && record.fresh) {
         await log.assertActive();
         signal.throwIfAborted();
-        const vector = await embedding.embedQuery(action.args.query, { signal, timeoutMs: 15000 });
+        const timeoutMs = Math.min(15_000, run.deadline.getTime() - Date.now());
+        if (timeoutMs <= 0) throw new AgentStop('DEADLINE');
+        const vector = await embedding.embedQuery(action.args.query, { signal, timeoutMs });
         await log.store(record.step, vector, null);
       }
       const stored = record.step.status === 'COMPLETED';
@@ -298,7 +300,7 @@ export class AgentRunner {
     if (record.fresh) {
       await log.assertActive();
       signal.throwIfAborted();
-      const { text, tokens } = await provider.final(final, signal);
+      const { text, tokens } = await provider.final(final, signal, run.deadline);
       await log.store(record.step, text, tokens);
     }
     if (typeof record.step.result !== 'string') throw new AgentStop('INVALID_ANSWER');

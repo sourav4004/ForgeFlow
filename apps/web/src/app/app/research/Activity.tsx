@@ -32,6 +32,20 @@ const labels = {
 };
 const stepLabels = { PLAN: 'Choose action', TOOL: 'Use tool', FINAL: 'Prepare answer' };
 
+function failureMessage(run: AgentRunDto) {
+  if (run.status === 'OUTCOME_UNKNOWN') {
+    return 'The provider may have processed your request, but we received no confirmed result. It will not be retried automatically. Only send a new request if you want to run it again.';
+  }
+  switch (run.stopReason) {
+    case 'PROVIDER_UNAVAILABLE':
+      return 'The research provider is unavailable. Send a new request later. If this continues, contact your workspace administrator.';
+    case 'PROVIDER_ERROR':
+      return 'The research provider could not complete this request. Wait a moment, then send a new request.';
+    default:
+      return 'Research stopped. Check your documents and question.';
+  }
+}
+
 export function Activity({ run, steps }: { run: AgentRunDto; steps: readonly AgentStepDto[] }) {
   const active = isActive(run);
   const current = steps.at(-1);
@@ -72,16 +86,7 @@ export function Activity({ run, steps }: { run: AgentRunDto; steps: readonly Age
         </ol>
       </details>
       {insufficient && <p>Insufficient evidence in the selected documents.</p>}
-      {run.status === 'FAILED' && (
-        <p role="alert">
-          Research stopped{reason ? ' (' + reason + ')' : ''}. Check your documents and question.
-        </p>
-      )}
-      {run.status === 'OUTCOME_UNKNOWN' && (
-        <p role="alert">
-          The provider request could not be confirmed. It will not be retried automatically.
-        </p>
-      )}
+      {failed && <p role="alert">{failureMessage(run)}</p>}
       {run.status === 'CANCELLED' && run.mode === 'gemini' && (
         <p>Requests already sent to the provider may still be billed.</p>
       )}

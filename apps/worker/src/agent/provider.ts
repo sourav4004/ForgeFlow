@@ -37,6 +37,11 @@ export interface AgentProvider {
   plan(
     input: PlanInput,
     signal: AbortSignal,
+    deadline: Date,
   ): Promise<{ decision: Decision; tokens: number | null }>;
-  final(input: FinalInput, signal: AbortSignal): Promise<{ text: string; tokens: number | null }>;
+  final(
+    input: FinalInput,
+    signal: AbortSignal,
+    deadline: Date,
+  ): Promise<{ text: string; tokens: number | null }>;
 }

@@ -69,6 +69,6 @@ A verified citation identifies an included passage. It cannot establish whether 
 
 ## Roadmap
 
-[Phase 4](docs/handover/AGENTIC_AI_ROADMAP.md) includes an offline evaluation with original synthetic papers. Next, validate model compatibility and measure claim support on a larger labeled collection before tuning retrieval.
+Try the [local research demo](docs/handover/AGENTIC_AI_ROADMAP.md) with `FLOWFORGE_AGENT_MODE=demo` on both API and worker, no key and fresh development data. The [offline benchmarks](docs/handover/AGENTIC_AI_ROADMAP.md#reproduce-evaluation) separate a two-paper smoke test, a 46-question agent fixture and passage ranking with pgvector. Gemini reasoning remains unverified. After an interrupted provider request, review the saved question and start a new request only if appropriate. Refresh never retries it.
 
 See the [development plan](DEVELOPMENT_PLAN.md), [technical decisions](TECHNICAL_DECISIONS.md), [changelog](CHANGELOG.md) and [developer handover](docs/handover/CODEX_START_HERE.md).

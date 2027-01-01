@@ -44,17 +44,44 @@ function reply(...parts: Part[]) {
 }
 function provider(
   generateContent: (input: GenerateContentParameters) => Promise<ReturnType<typeof reply>>,
-  timeoutMs = 20_000,
+  timeoutMs?: number,
 ) {
   return new providers.GeminiAgentProvider({
     apiKey: 'test-only',
     model: 'gemini-3-flash-preview',
     generateContent,
-    timeoutMs,
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
   });
 }
 
 describe('offline Gemini transport boundary', () => {
+  it('caps planning and generation at 45 seconds or the remaining run time', async () => {
+    const requests: GenerateContentParameters[] = [];
+    const gemini = provider(async (request) => {
+      requests.push(request);
+      return request.config?.tools ? reply(finish) : reply({ text: '{}' });
+    });
+    const full = new Date(Date.now() + 90_000);
+    await gemini.plan(plan, signal, full);
+    await gemini.final(final, signal, full);
+    const late = new Date(Date.now() + 8_000);
+    await gemini.plan(plan, signal, late);
+    await gemini.final(final, signal, late);
+    const timeouts = requests.map((r) => r.config?.httpOptions?.timeout);
+    expect(timeouts.slice(0, 2)).toEqual([45_000, 45_000]);
+    for (const ms of timeouts.slice(2)) {
+      expect(ms).toBeGreaterThan(0);
+      expect(ms).toBeLessThanOrEqual(8_000);
+    }
+    for (const request of requests)
+      expect(request.config?.httpOptions?.retryOptions?.attempts).toBe(1);
+    await expect(gemini.plan(plan, signal, new Date(0))).rejects.toMatchObject({
+      code: 'LLM_REQUEST_TIMEOUT',
+      classification: 'confirmed_failure',
+    });
+    expect(requests).toHaveLength(4);
+  });
+
   it('distinguishes a definite embedding rejection from uncertain post-dispatch failures', () => {
     expect(
       providers.isUncertainAgentError(
@@ -207,6 +234,7 @@ describe('offline Gemini transport boundary', () => {
   it.each([
     [429, false],
     [503, true],
+    [504, true],
     [408, true],
     [undefined, true],
   ] as const)('sanitizes HTTP %s failures without retries', async (status, uncertain) => {

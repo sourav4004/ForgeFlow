@@ -296,6 +296,46 @@ it('turns demo comparison topic labels into headings and leaves unverified label
   expect(screen.queryByRole('heading', { name: 'Methodologies' })).toBeNull();
 });
 
+it.each([
+  ['OUTCOME_UNKNOWN', 'OUTCOME_UNKNOWN', /may have processed/i],
+  ['FAILED', 'PROVIDER_UNAVAILABLE', /provider is unavailable/i],
+  ['FAILED', 'PROVIDER_ERROR', /provider could not complete/i],
+] as const)(
+  'restores %s (%s) without replay and accepts an intentional new request',
+  async (status, stopReason, guidance) => {
+    const { mount, state } = server();
+    state.history = true;
+    state.latest = { ...run, status, stopReason, completedAt: date };
+    window.sessionStorage.setItem('forgeflow.thread.v1:actor:ws', 'thread');
+    mount();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(guidance);
+    expect(alert).toHaveTextContent(/send a new request/i);
+    if (status === 'OUTCOME_UNKNOWN')
+      expect(alert).toHaveTextContent(/not be retried automatically/i);
+    expect(screen.getByText('Demo mode')).toBeInTheDocument();
+    expect(screen.getByText('Compare the methods')).toBeInTheDocument();
+    expect(screen.queryByText('Research complete')).toBeNull();
+    expect(question()).toHaveValue('');
+    expect(button('Send question')).toBeDisabled();
+    await screen.findByRole('button', { name: 'Remove Alpha' });
+    fireEvent.change(question(), { target: { value: 'Compare the methods' } });
+    expect(state.admissions).toHaveLength(0);
+    fireEvent.click(button('Send question'));
+    await screen.findByRole('button', { name: 'Cancel research' });
+    expect(state.admissions).toEqual([
+      {
+        key: expect.any(String),
+        body: {
+          question: 'Compare the methods',
+          documentIds: ['a', 'b'],
+          conversationId: 'thread',
+        },
+      },
+    ]);
+  },
+);
+
 it('retains the draft and key after ambiguous admission, blocks double submit, and clears state on workspace switch', async () => {
   const { mount, state } = server();
   state.transient = true;

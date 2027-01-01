@@ -10,6 +10,9 @@ const fixtures = new URL('../fixtures/research/', import.meta.url);
 const live = process.argv[2] === '--live';
 const env = process.env;
 let stage = 'setup';
+let probe;
+let execution;
+let cleaned = false;
 function reject(reason) {
   console.error('Agent evaluation refused: ' + reason);
   process.exit(1);
@@ -33,17 +36,14 @@ async function evaluate(db, storage, lib, ids) {
   const { AgentRunner } = await import('../dist/agent/runner.js');
   const { DocumentIngestionProcessor } =
     await import('../dist/ingestion/document-ingestion-processor.js');
-  const { DemoEmbeddingProvider, DemoAgentProvider, GeminiAgentProvider } =
-    await import('../dist/agent/provider.js');
-  const { GeminiEmbeddingProvider } = await import('../dist/llm/gemini-embedding-provider.js');
-  const { readAgentLimits } = await import('@flowforge/contracts');
+  const { DemoEmbeddingProvider, DemoAgentProvider } = await import('../dist/agent/provider.js');
+  const { createProbe, reviewComparison } = await import('./agent-accounting.mjs');
+  const { readAgentLimits, GROUNDED_INSUFFICIENT_EVIDENCE_MESSAGE } =
+    await import('@flowforge/contracts');
   const limits = readAgentLimits({});
-  const model = live
-    ? new GeminiAgentProvider({ model: env.GEMINI_MODEL, apiKey: env.GEMINI_API_KEY })
-    : new DemoAgentProvider();
-  const embeddings = live
-    ? new GeminiEmbeddingProvider({ apiKey: env.GEMINI_API_KEY })
-    : new DemoEmbeddingProvider();
+  if (live) probe = createProbe({ model: env.GEMINI_MODEL, apiKey: env.GEMINI_API_KEY, limits });
+  const model = probe?.model ?? new DemoAgentProvider();
+  const embeddings = probe?.embeddings ?? new DemoEmbeddingProvider();
   // No relay or background consumer. Only synthetic IDs are processed.
   let chunks = 0;
   const bounded = {
@@ -100,7 +100,6 @@ async function evaluate(db, storage, lib, ids) {
     assert.equal(doc.status, 'READY');
     assert.equal(doc.chunkCount, 1);
   }
-  const dataset = JSON.parse(await readFile(new URL('questions.json', fixtures), 'utf8'));
   const cases = live
     ? [
         {
@@ -111,7 +110,7 @@ async function evaluate(db, storage, lib, ids) {
           keywords: [],
         },
       ]
-    : dataset;
+    : JSON.parse(await readFile(new URL('questions.json', fixtures), 'utf8'));
   let conversationId;
   const rows = [];
   for (const [index, item] of cases.entries()) {
@@ -133,11 +132,21 @@ async function evaluate(db, storage, lib, ids) {
       where: { id: run.id },
       include: { steps: { orderBy: { ordinal: 'asc' } }, finalMessage: true },
     });
+    if (live) {
+      execution = {
+        status: result.status,
+        ms,
+        modelTokensOrReservations: result.tokens,
+        sequence: result.steps.map((step) => step.toolName ?? step.kind),
+      };
+      assert.equal(probe.report().blocked, 0);
+    }
     if (result.status !== 'COMPLETED') {
       stage += ' ' + result.status;
       assert.fail();
     }
     const { content, citations } = result.finalMessage;
+    stage = 'validate ' + (index + 1);
     const ranked = [
       ...new Set(
         result.steps.flatMap((step) => (step.evidence ?? []).map((h) => h.chunk.documentId)),
@@ -150,6 +159,7 @@ async function evaluate(db, storage, lib, ids) {
       const passage = await repo.passage(actor, run.id, citation.sourceId);
       assert(
         documentIds.includes(passage.documentId) &&
+          passage.documentId === citation.documentId &&
           passage.chunkId === citation.chunkId &&
           passage.contentHash === citation.contentHash,
       );
@@ -158,9 +168,11 @@ async function evaluate(db, storage, lib, ids) {
     const rank = ranked.findIndex((id) => expected.includes(id));
     const hitCount = expected.filter((id) => ranked.includes(id)).length;
     const supported = expected.filter((id) => valid.includes(id)).length;
-    const abstained = result.stopReason === 'INSUFFICIENT_EVIDENCE';
+    const abstained = content === GROUNDED_INSUFFICIENT_EVIDENCE_MESSAGE;
     const correct = abstained === (expected.length === 0);
+    const answerMarkers = live ? reviewComparison(content) : null;
     const completed =
+      (!answerMarkers || Object.values(answerMarkers).every(Boolean)) &&
       correct &&
       supported === expected.length &&
       item.keywords.every((word) => content.toLowerCase().includes(word.toLowerCase()));
@@ -172,7 +184,13 @@ async function evaluate(db, storage, lib, ids) {
       embeddings: result.embeddings,
       turns: result.turns,
       generations: result.generations,
-      tokens: live ? result.tokens : null,
+      ...(live
+        ? {
+            execution,
+            answerMarkers,
+            citationValidity: citations.length ? valid.length / citations.length : null,
+          }
+        : {}),
       recall: expected.length ? hitCount / expected.length : null,
       rr: expected.length ? (rank < 0 ? 0 : 1 / (rank + 1)) : null,
       citations: valid.length,
@@ -196,9 +214,9 @@ async function evaluate(db, storage, lib, ids) {
     completed: sum('completed'),
     actions: sum('actions'),
     searches: sum('searches'),
-    embeddingCalls: sum('embeddings') + chunks,
+    embeddingCalls: sum('embeddings') + chunks - (probe?.report().queryCacheHits ?? 0),
     meanLatencyMs: sum('ms') / rows.length,
-    modelTokensOrReservations: live ? sum('tokens') : null,
+    modelTokensOrReservations: live ? execution.modelTokensOrReservations : null,
     rows,
   };
 }
@@ -216,6 +234,7 @@ async function main() {
     root = await mkdtemp(join(tmpdir(), 'agent-check-'));
     return await evaluate(db, new lib.LocalPrivateDocumentStorage(root), lib, ids);
   } finally {
+    probe?.close();
     try {
       if (ids.users.length)
         await db.$transaction(async (tx) => {
@@ -227,16 +246,22 @@ async function main() {
           await tx.user.deleteMany({ where: { id: { in: ids.users } } });
         });
     } finally {
-      await Promise.all([db.$disconnect(), root && rm(root, { recursive: true, force: true })]);
+      await Promise.all([
+        db.$disconnect(),
+        root && rm(root, { recursive: true, force: true, maxRetries: 3 }),
+      ]);
     }
+    cleaned = true;
   }
 }
 await main()
   .then((summary) => {
-    console.log(JSON.stringify(summary));
+    console.log(JSON.stringify({ ...summary, cleaned, accounting: probe?.report() }));
     if (summary.completed !== summary.questions) process.exitCode = 1;
   })
   .catch(() => {
-    console.error(JSON.stringify({ result: 'failed', stage }));
+    console.error(
+      JSON.stringify({ result: 'failed', stage, cleaned, execution, accounting: probe?.report() }),
+    );
     process.exitCode = 1;
   });

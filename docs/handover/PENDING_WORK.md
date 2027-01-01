@@ -7,4 +7,4 @@
 | Provider compatibility       | Run the [bounded agent check](AGENTIC_AI_ROADMAP.md#reproduce-evaluation) with separate authorization. | Inspect model decisions, both citations, answer support, cost and cleanup.                              |
 | Later evaluation             | Establish labeled questions and reference passages before improving search.                            | Reproducible recall, support, abstention, latency and cost measurements.                                |
 
-Gemini agent interoperability and grounded generation are **PENDING LIVE PROVIDER VERIFICATION**. The deterministic benchmark covers two small synthetic papers. Larger-scale ranking and answer quality remain open.
+Gemini agent interoperability and grounded generation are **PENDING LIVE PROVIDER VERIFICATION**. The two-paper smoke test and [six-paper benchmark](AGENTIC_AI_ROADMAP.md#reproduce-evaluation) run offline. Semantic ranking with Gemini embeddings and actual answer quality remain open.

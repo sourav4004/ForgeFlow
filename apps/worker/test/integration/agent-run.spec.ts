@@ -18,6 +18,7 @@ import { AgentDelivery } from '../../src/agent/delivery.js';
 import { digest, ResearchTools } from '../../src/agent/tools.js';
 import {
   DemoEmbeddingProvider,
+  GeminiAgentProvider,
   type AgentProvider,
   type Decision,
 } from '../../src/agent/provider.js';
@@ -234,6 +235,46 @@ describe('Durable research with disposable PostgreSQL and BullMQ', () => {
       }
     },
   );
+  it.each([503, 504])('never replays HTTP %i on a second delivery', async (status) => {
+    const run = await admit();
+    await db.agentRun.update({ where: { id: run.id }, data: { mode: 'gemini' } });
+    const generateContent = vi.fn(async () => {
+      throw Object.assign(new Error('private transport detail'), { status });
+    });
+    const adapter = new GeminiAgentProvider({
+      apiKey: 'fake-only',
+      model: 'gemini-3.8-flash',
+      generateContent,
+    });
+    await worker(adapter).run(run.id);
+    await worker(adapter).run(run.id);
+    const row = await read(run.id);
+    expect(row).toMatchObject({
+      status: 'OUTCOME_UNKNOWN',
+      finalMessage: null,
+      steps: [{ kind: 'PLAN', providerState: 'OUTCOME_UNKNOWN' }],
+    });
+    expect(JSON.stringify(row)).not.toContain('private transport detail');
+    expect(generateContent).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the admission deadline across planning, embedding and generation', async () => {
+    const run = await admit();
+    const deadline = new Date(Date.now() + 10_000);
+    await db.agentRun.update({ where: { id: run.id }, data: { deadline } });
+    const p = provider();
+    const embed = vi.spyOn(embedding, 'embedQuery');
+    try {
+      await worker(p).run(run.id);
+      expect((await read(run.id)).status).toBe('COMPLETED');
+      expect(p.plan.mock.calls.map((call) => call[2])).toEqual([deadline, deadline]);
+      expect(p.final.mock.calls[0]?.[2]).toEqual(deadline);
+      expect(embed.mock.calls[0]?.[1]?.timeoutMs).toBeLessThanOrEqual(10_000);
+    } finally {
+      embed.mockRestore();
+    }
+  });
+
   it('never retries an interrupted provider request', async () => {
     const run = await admit();
     const ledger = (await RunLedger.claim(db, run.id, 'interrupted', 'test'))!;

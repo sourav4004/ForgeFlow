@@ -74,6 +74,10 @@ All multi-document questions require evidence and citations for **every** select
 
 ### Defaults and cost
 
+Each Gemini planning or final generation request gets up to 45 seconds, capped by the time left on the original 90-second run deadline. The SDK and local abort timer use the same request budget. Agent query embeddings get the lesser of 15 seconds and the remaining run time. Document ingestion precedes admission and has its own timer. Neither a new turn nor recovery resets the run clock.
+
+An unavailable provider before dispatch gives a configuration or availability message. A 503 or 504 after dispatch leaves the outcome uncertain. The UI preserves the question, explains the interruption and allows a deliberate new request. Refresh and redelivery never replay the uncertain operation. A new request may incur another charge.
+
 Set lower ceilings in the API with `FLOWFORGE_AGENT_MAX_` followed by `ACTIONS` (6), `SEARCHES` (3), `REWRITES` (1), `TURNS` (7), `GENERATIONS` (1), `SECONDS` (90) or `TOKENS` (16,000). The deadline includes queue wait. A search consumes an action and a separate embedding attempt. Planning reserves at least 3,000 tokens for generation or more for representative evidence. Gemini estimates include schemas, framing, input and output allowance (384 planning, 1,536 final). Reported total usage replaces reservations when available. Estimates can differ from actual billing. Overshoot prevents further model use. These controls do not enforce an account-wide spending cap.
 
 ## HTTP API
@@ -105,4 +109,24 @@ pnpm --filter @flowforge/worker eval:agent
 
 The harness ingests the papers plus a separate owner's decoy, admits [20 questions](../../apps/worker/fixtures/research/questions.json), invokes the runner directly and reopens citations through the repository. It deletes only its synthetic records and temporary storage. The benchmark excludes queue and browser latency. Recall@5 uses the first five distinct retrieved document IDs in observation order. MRR uses the first relevant document. Both exclude unanswerable cases. Coverage is the fraction of expected document references cited. Completion requires the expected abstention decision, expected sources and fixture keywords. The two short papers each fit in a single chunk. Perfect scores here cannot predict retrieval quality on a larger collection. Demo tokens are unavailable.
 
-**Pending separate authorization** — `pnpm --filter @flowforge/worker test:live-agent` additionally requires `FLOWFORGE_LIVE_AGENT=1`, worker-only Gemini credentials and model, and controlled provider access. It uses only two synthetic papers and one comparison with default caps. This checks provider interoperability and citations. It does not grade answer quality. Never enable this in CI or as part of the offline suite.
+### Passage ranking and agent behavior
+
+Run the second command under the same isolation requirements after the smoke fixture has cleaned up.
+
+```sh
+FLOWFORGE_DISPOSABLE_TEST=1 \
+FLOWFORGE_TEST_DATABASE_URL=postgresql://postgres@postgres:5432/flowforge_test \
+pnpm --filter @flowforge/worker eval:corpus
+```
+
+The [labels](../../apps/worker/src/evaluation/corpus.ts) pair six papers with 46 questions spanning identifiers, numbers, comparisons, conflicting conclusions, follow-ups and missing facts. A foreign workspace contains tempting decoys. Check cleanup and inspect individual rows even when the process succeeds.
+
+- **Deterministic fixture** runs the agent over scoped selections with threaded follow-ups. [Scoring](../../apps/worker/src/evaluation/metrics.ts) compares the first tool with its label, counts correct answer versus abstain decisions across all questions and reports missing-only successes separately. Citation validity checks provenance and inline references. Relevance counts matches to gold passages. Coverage counts distinct required passages cited per question, pooled across questions. Completion requires correct abstention, all gold passages and literal expected phrases, and valid citations. Extra valid citations can be irrelevant. These checks cannot grade entailment.
+- **Real retrieval** uses actual ingestion and pgvector with local hashed lexical vectors. Rank all 36 in-scope passages for each standalone question without conversation history. Macro-average over 41 answerable questions. Recall divides top-five hits by required passages, precision divides by five and reciprocal rank uses the first hit anywhere in the ranking. Four manually reformulated queries have separate paired results. They do not measure autonomous rewriting.
+- **Live reasoning** stays unmeasured. Offline latency reports mean and nearest-rank p95 inside the runner, excluding setup, queues and browser. Reservations are estimates. Actual model tokens are unavailable and external spend is zero.
+
+### Separate live check
+
+Only after fresh authorization, build in a private disposable runner with the same empty migrated database and no consumers. Keep CI flags unset. Supply a worker-only `GEMINI_API_KEY` through a secret source and explicitly set `GEMINI_MODEL`. Retain [gemini-3.8-flash](https://aistudio.google.com/docs/models/gemini-3.8-flash) subject to project quota and [lifecycle](https://aistudio.google.com/docs/deprecations). Confirm [pricing](https://aistudio.google.com/docs/pricing) and restrict provider access. With the two disposable variables above exported, set `FLOWFORGE_LIVE_AGENT=1` for one invocation of `pnpm --filter @flowforge/worker test:live-agent` only. Never include this in CI.
+
+The check ingests only Sable and Juniper, then asks one comparison. Budget up to 13 POSTs across two document embeddings, three query embeddings, seven plans and one final generation. Identical query vectors are reusable only within this evaluation. No fallback or automatic retries. Inspect sanitized request counts, status, millisecond limits and elapsed times, tool order, both sources, citation checks and paper-specific answer markers. Marker matching may miss paraphrases. Missing usage or cost stays unknown. Standard paid estimates are separate from actual billing. Save only sanitized output, check `cleaned` and empty tables, and destroy only dedicated resources. Stop on failure or uncertainty and reconcile usage before considering another run.

@@ -2,7 +2,11 @@
 
 ## Agent checks
 
-The Phase 4 offline run passed 1,228 tests across 71 files. The disposable suites passed 90 database, 50 worker and 22 API cases with eight migrations. The 20 synthetic questions achieved full expected document coverage and 21 verified citations. All in-scope papers are relevant for each answerable case, so these retrieval scores provide little information about ranking.
+The local Phase 4 checkpoint passed 1,250 offline tests across 73 files, including 23 evaluation tests. Disposable integration suites passed 90 database, 53 worker and 22 API cases with eight migrations. The two-paper smoke test completed 20/20 with 21 verified citations.
+
+The [expanded benchmark](AGENTIC_AI_ROADMAP.md#reproduce-evaluation) reproduced all non-timing results twice. The deterministic agent completed 35/46 tasks. All 68 citations resolved, but only 46 matched the labeled evidence. Coverage was 46/59, correct abstention decisions 37/46 (4/5 missing facts), and first-tool matches 46/46. Real pgvector with local lexical vectors scored 0.8252 Recall@5, 0.2195 Precision@5 and 0.7262 MRR on 41 answerable queries. Manual reformulation raised recall from 0.25 to 1.00 on four specific probes. The demo agent made no rewrites. These measurements do not establish Gemini reasoning or semantic retrieval quality.
+
+Use fake SDK transports to exercise 503 and 504 responses. Confirm two document calls and a single failed planner dispatch, no retries and no leaked response details. Refresh must preserve the question without replay. Check the new request separately. Never infer actual charges from a dashboard count or a token reservation.
 
 Run the [fixture evaluation](AGENTIC_AI_ROADMAP.md#reproduce-evaluation) on an empty migrated instance before starting services. Use deterministic demo mode for browser tests. Automated tests cover Gemini request envelopes with injected clients. Live mode requires independent spending approval.
 
