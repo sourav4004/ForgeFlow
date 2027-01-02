@@ -116,7 +116,11 @@ export class FlowForgeWorkerService {
     const agentProvider = demo
       ? new DemoAgentProvider()
       : config.llm
-        ? new GeminiAgentProvider({ apiKey: config.llm.apiKey, model: config.llm.model })
+        ? new GeminiAgentProvider({
+            apiKey: config.llm.apiKey,
+            model: config.llm.model,
+            onDiagnostic: (event) => logger.error('Agent response rejected', { ...event }),
+          })
         : null;
     this.agent = new AgentDelivery(
       this.prisma,

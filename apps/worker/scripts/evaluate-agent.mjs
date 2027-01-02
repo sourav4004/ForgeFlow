@@ -26,10 +26,10 @@ if (
 if (live && env.FLOWFORGE_LIVE_AGENT !== '1') reject('opt-in');
 if (env.FLOWFORGE_DISPOSABLE_TEST !== '1') reject('disposable');
 if (env.FLOWFORGE_TEST_DATABASE_URL !== database) reject('database');
-if (
-  live &&
-  (!env.GEMINI_API_KEY?.trim() || !/^gemini-[a-z0-9.-]{1,80}$/.test(env.GEMINI_MODEL ?? ''))
-)
+// The one-shot check embeds documents before planning. Reject unreviewed model IDs
+// before ingestion. Project eligibility and remaining quota still require preflight.
+const reviewedModels = new Set(['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite']);
+if (live && (!env.GEMINI_API_KEY?.trim() || !reviewedModels.has(env.GEMINI_MODEL)))
   reject('configuration');
 
 async function evaluate(db, storage, lib, ids) {
@@ -64,7 +64,7 @@ async function evaluate(db, storage, lib, ids) {
     embeddingProvider: bounded,
     embeddingTimeoutMs: 15000,
   });
-  const runner = new AgentRunner(db, 'agent-check', model, bounded);
+  const runner = new AgentRunner(db, 'agent-check', model, bounded, probe?.beforeDispatch);
   const repo = new lib.AgentRepository(db);
   const owner = async () => {
     const user = await db.user.create({ data: { email: randomUUID() + '@example.test' } });

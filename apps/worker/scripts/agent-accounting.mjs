@@ -1,4 +1,5 @@
-/* global performance */
+/* global performance, AbortController */
+import { VerificationQuota } from '../dist/agent/quota.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { GoogleGenAI } from '@google/genai';
 import { GeminiAgentProvider } from '../dist/agent/provider.js';
@@ -35,7 +36,16 @@ function usage(response, model) {
 
 // Used only by the isolated one-run CLI. Scope the single permitted fetch to
 // its SDK invocation so a delayed retry cannot consume a later call's budget.
-export function createProbe({ apiKey, model, limits }) {
+export function createProbe({ apiKey, model, limits, rpm }) {
+  const quota = new VerificationQuota(rpm);
+  const diagnostics = [];
+  let dispatchDeadline;
+  async function beforeDispatch(kind, signal, deadline, query) {
+    if (halted) deny();
+    if (kind === 'query' && queries.has(query.trim())) return;
+    await quota.wait(kind, signal, deadline);
+    dispatchDeadline = deadline.getTime();
+  }
   const transport = globalThis.fetch;
   const context = new AsyncLocalStorage();
   const embeddingCall = new AsyncLocalStorage();
@@ -65,6 +75,8 @@ export function createProbe({ apiKey, model, limits }) {
       options?.method !== 'POST'
     )
       deny();
+    if (options.signal?.aborted || call.signal.aborted || Date.now() >= call.expires) deny();
+    quota.record(call.row.kind);
     call.sent = true;
     requests.push(call.row);
     const response = await transport(url, { ...options, redirect: 'error' });
@@ -85,7 +97,14 @@ export function createProbe({ apiKey, model, limits }) {
     const url =
       'https://generativelanguage.googleapis.com/v1/models/' + params.model + ':' + method;
     const row = { kind, timeoutMs, http: null, tokens: null, estimatedUsd: null };
-    const call = { url, row, sent: false, closed: false };
+    const call = {
+      url,
+      row,
+      sent: false,
+      closed: false,
+      signal: params.config.abortSignal,
+      expires: Math.min(dispatchDeadline ?? Infinity, Date.now() + timeoutMs),
+    };
     const start = performance.now();
     try {
       const response = await context.run(call, send);
@@ -108,6 +127,8 @@ export function createProbe({ apiKey, model, limits }) {
         : null;
     return {
       model,
+      diagnostics,
+      waits: quota.waits,
       dispatches: requests.length,
       blocked,
       queryCacheHits,
@@ -121,6 +142,10 @@ export function createProbe({ apiKey, model, limits }) {
     const agent = new GeminiAgentProvider({
       apiKey,
       model,
+      onDiagnostic(event) {
+        diagnostics.push(event);
+        halted = true;
+      },
       generateContent(params) {
         return invoke(
           params.config.tools ? 'plan' : 'final',
@@ -144,8 +169,11 @@ export function createProbe({ apiKey, model, limits }) {
     const embeddings = {
       model: embedding.model,
       dimensions: embedding.dimensions,
-      embedDocumentChunks(items, opts) {
+      async embedDocumentChunks(items, opts) {
+        const end = new Date(Date.now() + Math.min(opts?.timeoutMs ?? 15000, 15000));
+        await beforeDispatch('document', opts?.signal ?? new AbortController().signal, end);
         const timeoutMs = Math.min(opts?.timeoutMs ?? 15000, 15000);
+        if (timeoutMs <= 0) deny();
         return embeddingCall.run({ kind: 'document', timeoutMs }, () =>
           embedding.embedDocumentChunks(items, { ...opts, timeoutMs }),
         );
@@ -165,7 +193,7 @@ export function createProbe({ apiKey, model, limits }) {
         return vector;
       },
     };
-    return { model: agent, embeddings, report, close };
+    return { model: agent, embeddings, report, close, beforeDispatch };
   } catch (error) {
     close();
     throw error;

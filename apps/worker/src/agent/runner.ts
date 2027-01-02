@@ -71,6 +71,12 @@ export class AgentRunner {
     private readonly workerId: string,
     private readonly provider: AgentProvider | null,
     private readonly embedding: EmbeddingProvider | null,
+    private readonly beforeDispatch?: (
+      kind: 'plan' | 'query' | 'final',
+      signal: AbortSignal,
+      deadline: Date,
+      query?: string,
+    ) => Promise<void>,
   ) {}
   async run(id: string): Promise<void> {
     const log = await RunLedger.claim(
@@ -141,6 +147,13 @@ export class AgentRunner {
   ) {
     const { run, limits } = log;
     await log.assertActive();
+    // Wait before REQUEST_STARTED. Cancellation here cannot leave an ambiguous invocation.
+    const schedule = async (kind: 'plan' | 'query' | 'final', query?: string) => {
+      if (!this.beforeDispatch || log.replaying) return;
+      await this.beforeDispatch(kind, signal, run.deadline, query);
+      await log.assertActive();
+      signal.throwIfAborted();
+    };
     const documents = await authorize(this.db, run);
     const input = await this.db.message.findFirstOrThrow({
       where: { id: run.inputMessageId, conversationId: run.conversationId, role: 'USER' },
@@ -192,22 +205,26 @@ export class AgentRunner {
         break;
       }
       const plan: PlanInput = { ...base, declarations, observations, session };
-      const reserve = provider.estimate(plan);
+      let request = plan;
+      let reserve = provider.estimate(request);
       const candidates = prioritize([...tools.evidence.values()]);
       const representatives = candidates.slice(
         0,
         new Set(candidates.map((h) => h.chunk.documentId)).size,
       );
-      if (
-        !log.replaying &&
-        reserve +
-          run.tokens +
-          Math.max(3000, provider.estimate(buildFinal(base, representatives))) >
-          limits.tokens
-      ) {
+      const remaining = limits.tokens - run.tokens;
+      const availableForPlan =
+        remaining - Math.max(3000, provider.estimate(buildFinal(base, representatives)));
+      // Keep the previous admission boundary when only the smaller envelope fits.
+      if (!log.replaying && provider.mode === 'gemini' && reserve > availableForPlan) {
+        request = { ...plan, outputAllowance: 384 };
+        reserve = provider.estimate(request);
+      }
+      if (!log.replaying && reserve > availableForPlan) {
         finish = 'TOKEN_LIMIT';
         break;
       }
+      await schedule('plan');
       const { step, fresh } = await log.begin(
         'PLAN',
         digest(JSON.stringify({ ...plan, session: undefined })),
@@ -217,7 +234,7 @@ export class AgentRunner {
       if (fresh) {
         await log.assertActive();
         signal.throwIfAborted();
-        const { decision, tokens } = await provider.plan(plan, signal, run.deadline);
+        const { decision, tokens } = await provider.plan(request, signal, run.deadline, remaining);
         await log.store(step, decision, tokens);
       }
       const action: AgentAction = parseDecision(step.result);
@@ -241,6 +258,7 @@ export class AgentRunner {
           charged = { ...action, args: { ...action.args, corrective: true } };
         searchedScopes.add(scope);
       }
+      if (action.name === 'workspace_search') await schedule('query', action.args.query);
       const record = await log.begin(
         charged,
         key,
@@ -289,6 +307,7 @@ export class AgentRunner {
     if (required.some((id) => !hits.some((h) => h.chunk.documentId === id)))
       return insufficient('INSUFFICIENT_COVERAGE');
     await log.assertActive();
+    await schedule('final');
     const rag = await tools.verify(hits);
     const final = buildFinal(base, hits);
     const record = await log.begin(
@@ -300,7 +319,7 @@ export class AgentRunner {
     if (record.fresh) {
       await log.assertActive();
       signal.throwIfAborted();
-      const { text, tokens } = await provider.final(final, signal, run.deadline);
+      const { text, tokens } = await provider.final(final, signal, run.deadline, available);
       await log.store(record.step, text, tokens);
     }
     if (typeof record.step.result !== 'string') throw new AgentStop('INVALID_ANSWER');

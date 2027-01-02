@@ -16,6 +16,7 @@ export interface Decision {
 
 export interface PlanInput extends BaseInput {
   session?: object;
+  outputAllowance?: 384 | 768;
   observations: { decision: Decision; output: unknown }[];
   declarations: { name: string; description: string; parametersJsonSchema: unknown }[];
 }
@@ -38,10 +39,12 @@ export interface AgentProvider {
     input: PlanInput,
     signal: AbortSignal,
     deadline: Date,
+    remainingTokens?: number,
   ): Promise<{ decision: Decision; tokens: number | null }>;
   final(
     input: FinalInput,
     signal: AbortSignal,
     deadline: Date,
+    remainingTokens?: number,
   ): Promise<{ text: string; tokens: number | null }>;
 }

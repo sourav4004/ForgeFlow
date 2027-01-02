@@ -59,7 +59,15 @@ describe('offline Gemini transport boundary', () => {
     const requests: GenerateContentParameters[] = [];
     const gemini = provider(async (request) => {
       requests.push(request);
-      return request.config?.tools ? reply(finish) : reply({ text: '{}' });
+      return request.config?.tools
+        ? reply(finish)
+        : reply({
+            text: JSON.stringify({
+              status: 'ANSWERED',
+              answer: 'private',
+              citations: [{ sourceId: 'source-1' }],
+            }),
+          });
     });
     const full = new Date(Date.now() + 90_000);
     await gemini.plan(plan, signal, full);
